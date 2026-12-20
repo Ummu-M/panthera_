@@ -1,120 +1,186 @@
 import type { NextApiRequest, NextApiResponse } from 'next'
+import { Prisma } from '@prisma/client'
+import { z } from 'zod'
 import { getServerSession } from 'next-auth/next'
 import { authOptions } from '@/app/lib/auth'
 import { prisma } from '@/lib/prisma'
-import { canAssignRole, isSameOriginRequest } from '@/lib/security'
+import { isSameOriginRequest } from '@/lib/security'
+import { APP_ROLES, permissionError } from '@/lib/permissions'
+import { createRegistrationIdentityKey } from '@/lib/registration-identity'
+import { adminCreateMemberSchema, kuRegistrationNumberSchema, normalizeKenyanMobilePhone, usernameSchema } from '@/lib/member-intake'
 
-const ALLOWED_ROLES = ['SYSTEM_ADMIN', 'SECRETARY', 'RSL']
-
-// Rewritten against the real Prisma `User` model. The previous version of
-// this file queried tables (scouts, badges, attendance, dues) that were
-// never actually created in the database — patrol/rank/attendance/badges
-// data was never real. This version only surfaces fields that genuinely
-// exist on User: name, email, phone, school, course, yearOfStudy,
-// dateJoined, membershipStatus, and registrationFeePaid (used for Dues).
 function normalizeMember(user: any) {
   return {
     id: user.id,
     fullName: user.name || 'Unnamed member',
     email: user.email,
+    username: user.username || '',
     phone: user.phone || '',
+    registrationNumber: user.registrationNumber || '',
     school: user.school || 'Unassigned',
     course: user.course || '',
     yearOfStudy: user.yearOfStudy ?? null,
     joinDate: user.dateJoined || user.createdAt,
     status: (user.membershipStatus || 'pending').toLowerCase(),
-    duesStatus: user.registrationFeePaid && user.registrationFeeYear === new Date().getFullYear() ? 'paid' : 'unpaid',
+    duesStatus: user.membershipFeeStatus.toLowerCase(),
+    paidAt: user.paidAt,
+    paidById: user.paidById,
     registrationFeeYear: user.registrationFeeYear,
     registrationFeeAmount: user.registrationFeeAmount,
-    role: user.role?.label || user.role?.name || 'Member'
+    role: user.role?.label || user.role?.name || 'Member',
+    roleName: user.role?.name || 'MEMBER'
   }
 }
+
+const memberUpdateSchema = z.object({
+  phone: z.string().trim().min(9).max(24).transform(normalizeKenyanMobilePhone)
+    .pipe(z.string().regex(/^\+2547\d{8}$/)).optional(),
+  username: usernameSchema.optional(),
+  registrationNumber: kuRegistrationNumberSchema.optional(),
+  school: adminCreateMemberSchema.shape.school.optional(),
+  course: z.string().trim().min(2).max(160).optional(),
+  yearOfStudy: z.coerce.number().int().min(1).max(5).optional(),
+  membershipStatus: z.enum(['pending', 'approved', 'rejected']).optional(),
+  roleName: z.string().refine((value) => APP_ROLES.includes(value as (typeof APP_ROLES)[number]), 'Unknown role').optional()
+}).strict().refine((data) => Object.keys(data).length > 0, 'No editable member fields were provided.')
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   const session = await getServerSession(req, res, authOptions as any)
   const role = (session as any)?.user?.role
 
-  if (!session) return res.status(401).json({ error: 'Unauthorized' })
-  if (!ALLOWED_ROLES.includes(role)) return res.status(403).json({ error: 'Forbidden' })
+  if (req.method !== 'GET' && req.method !== 'PATCH' && req.method !== 'DELETE') {
+    res.setHeader('Allow', ['GET', 'PATCH', 'DELETE'])
+    return res.status(405).json({ error: 'Method not allowed' })
+  }
+
+  const actionPermission = req.method === 'GET'
+    ? 'members.assignRole'
+    : req.method === 'DELETE'
+      ? 'members.remove'
+      : 'members.update'
+  const denial = permissionError(role, actionPermission)
+  if (denial) return res.status(denial.status).json({ error: denial.message })
 
   try {
     if (req.method === 'PATCH') {
       if (!isSameOriginRequest(req.headers.origin, req.headers.host)) return res.status(403).json({ error: 'Cross-origin request blocked' })
       const { id, data } = req.body || {}
-      if (!id || !data) return res.status(400).json({ error: 'Missing member id or data' })
-      const targetMember = await prisma.user.findFirst({
-        where: { id: String(id), role: { isNot: { name: 'SYSTEM_ADMIN' } } },
-        select: { id: true, membershipStatus: true }
+      if (typeof id !== 'string' || !data || typeof data !== 'object' || Array.isArray(data)) {
+        return res.status(400).json({ error: 'Missing member id or data' })
+      }
+      const parsedUpdate = memberUpdateSchema.safeParse(data)
+      if (!parsedUpdate.success) {
+        return res.status(400).json({ error: parsedUpdate.error.issues[0]?.message || 'Invalid member details.' })
+      }
+
+      const targetMember = await prisma.user.findUnique({
+        where: { id },
+        select: {
+          id: true,
+          name: true,
+          phone: true,
+          registrationNumber: true,
+          membershipStatus: true,
+          role: { select: { name: true } }
+        }
       })
       if (!targetMember) return res.status(404).json({ error: 'Member not found' })
+      const isAdministrator = targetMember.role?.name === 'ADMIN' || targetMember.role?.name === 'SYSTEM_ADMIN'
+      const update = parsedUpdate.data
 
-      const allowedFields = ['name', 'email', 'phone', 'school', 'course', 'yearOfStudy', 'membershipStatus', 'registrationFeePaid', 'registrationFeeYear', 'registrationFeeAmount', 'registrationFeePaidAt']
-      const updateData: Record<string, any> = {}
-      for (const key of allowedFields) {
-        if (key in data) updateData[key] = data[key]
+      if (update.roleName) {
+        const roleDenial = permissionError(role, 'members.assignRole')
+        if (roleDenial) return res.status(roleDenial.status).json({ error: roleDenial.message })
+        if (!isAdministrator && String(targetMember.membershipStatus || '').toLowerCase() !== 'approved') {
+          return res.status(400).json({ error: 'Only approved members can be assigned a role' })
+        }
+      }
+      if (update.membershipStatus) {
+        const approvalDenial = permissionError(role, 'members.approve')
+        if (approvalDenial) return res.status(approvalDenial.status).json({ error: approvalDenial.message })
       }
 
-      if (typeof data.roleName === 'string') {
-        if (!canAssignRole(role, data.roleName, targetMember.membershipStatus)) {
-          return res.status(403).json({ error: 'Only the System Administrator can assign roles to approved members' })
-        }
-        const requestedRole = await prisma.role.findUnique({ where: { name: data.roleName } })
-        if (!requestedRole) return res.status(400).json({ error: 'Unknown role' })
+      const allowedFields = ['phone', 'username', 'registrationNumber', 'school', 'course', 'yearOfStudy', 'membershipStatus']
+      const updateData: Record<string, unknown> = {}
+      for (const key of allowedFields as Array<keyof typeof update>) {
+        if (Object.prototype.hasOwnProperty.call(update, key)) updateData[key] = update[key]
+      }
 
-        if (requestedRole.name !== 'MEMBER') {
-          const memberRole = await prisma.role.findUnique({ where: { name: 'MEMBER' } })
-          if (!memberRole) return res.status(500).json({ error: 'Default member role is not configured' })
-          const user = await prisma.$transaction(async (transaction) => {
-            await transaction.user.updateMany({
-              where: { roleId: requestedRole.id, id: { not: String(id) } },
-              data: { roleId: memberRole.id }
-            })
-            return transaction.user.update({
-              where: { id: String(id) },
-              data: { roleId: requestedRole.id },
-              include: { role: true }
-            })
-          })
-          return res.status(200).json({ scout: normalizeMember(user) })
-        }
-
+      if (update.roleName) {
+        const requestedRole = await prisma.role.findUnique({ where: { name: update.roleName } })
+        if (!requestedRole) return res.status(400).json({ error: 'Role is not configured' })
         updateData.roleId = requestedRole.id
+        if (isAdministrator && update.roleName !== 'SYSTEM_ADMIN' && !targetMember.membershipStatus) {
+          updateData.membershipStatus = 'approved'
+        }
       }
 
-      const user = await prisma.user.update({
-        where: { id: String(id) },
-        data: updateData,
-        include: { role: true }
-      })
+      const nextRegistrationNumber = typeof updateData.registrationNumber === 'string'
+        ? updateData.registrationNumber
+        : targetMember.registrationNumber
+      const nextPhone = typeof updateData.phone === 'string'
+        ? updateData.phone
+        : targetMember.phone
+      if (update.registrationNumber || update.phone) {
+        updateData.registrationIdentityKey = createRegistrationIdentityKey({
+          name: targetMember.name,
+          phone: nextPhone,
+          registrationNumber: nextRegistrationNumber
+        })
+      }
 
-      return res.status(200).json({ scout: normalizeMember(user) })
+      const membershipStatusUpdate = typeof updateData.membershipStatus === 'string'
+        ? updateData.membershipStatus.toLowerCase()
+        : null
+      const newlyApproved = membershipStatusUpdate === 'approved'
+        && String(targetMember.membershipStatus || '').toLowerCase() !== 'approved'
+
+      const user = await prisma.$transaction(async (transaction) => {
+        const updated = await transaction.user.update({
+          where: { id },
+          data: updateData,
+          include: { role: true }
+        })
+
+        if (newlyApproved) {
+          await transaction.notification.create({
+            data: {
+              userId: updated.id,
+              title: 'Membership approved',
+              body: "Your membership is approved. Sign in with the password you chose during registration. If you don't have one, sign in with Google and set one in Profile, or contact a Scout Leader for a temporary password.",
+              url: '/dashboard'
+            }
+          })
+        }
+
+        return updated
+      })
+      return res.status(200).json({ member: normalizeMember(user) })
     }
 
     if (req.method === 'DELETE') {
       if (!isSameOriginRequest(req.headers.origin, req.headers.host)) return res.status(403).json({ error: 'Cross-origin request blocked' })
       const { id } = req.body || {}
-      if (!id) return res.status(400).json({ error: 'Member id is required' })
-      const targetMember = await prisma.user.findFirst({
-        where: { id: String(id), role: { isNot: { name: 'SYSTEM_ADMIN' } } },
-        select: { id: true }
-      })
+      if (typeof id !== 'string' || !id) return res.status(400).json({ error: 'Member id is required' })
+      const targetMember = await prisma.user.findUnique({ where: { id }, select: { id: true } })
       if (!targetMember) return res.status(404).json({ error: 'Member not found' })
-      await prisma.user.delete({ where: { id: String(id) } })
+      await prisma.user.delete({ where: { id } })
       return res.status(200).json({ ok: true })
     }
 
-    if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' })
-
     const users = await prisma.user.findMany({
-      where: { role: { isNot: { name: 'SYSTEM_ADMIN' } } },
       include: { role: true },
       orderBy: { createdAt: 'desc' }
     })
-
-    const members = users.map(normalizeMember)
-    res.status(200).json({ members })
-  } catch (err: any) {
-    console.error('members api error', err)
-    res.status(500).json({ error: err?.message || 'Unable to load members' })
+    return res.status(200).json({ members: users.map(normalizeMember) })
+  } catch (error) {
+    if (error instanceof Error && error.message === 'DUPLICATE_MEMBER') {
+      return res.status(409).json({ error: 'A member already exists with this phone, email, or registration number.' })
+    }
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      return res.status(409).json({ error: 'That username, phone, email, or registration number is already in use.' })
+    }
+    console.error('members api error', error)
+    return res.status(500).json({ error: 'Unable to process members request' })
   }
 }

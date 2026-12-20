@@ -3,8 +3,7 @@ import { getServerSession } from 'next-auth/next'
 import { authOptions } from '@/app/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { isSameOriginRequest } from '@/lib/security'
-
-const ALLOWED_ROLES = ['SYSTEM_ADMIN', 'SECRETARY', 'RSL']
+import { permissionError } from '@/lib/permissions'
 
 // Photos are stored as base64 data URLs directly in the `url` column
 // (Photo.url is @db.Text, so it fits). Fine for a crew-sized photo count;
@@ -13,14 +12,16 @@ const ALLOWED_ROLES = ['SYSTEM_ADMIN', 'SECRETARY', 'RSL']
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   try {
     if (req.method === 'GET') {
+      const denial = permissionError(null, 'gallery.readPublic')
+      if (denial) return res.status(denial.status).json({ error: denial.message })
       const photos = await prisma.photo.findMany({ orderBy: { createdAt: 'desc' } })
       return res.status(200).json(photos)
     }
 
     const session = await getServerSession(req, res, authOptions as any)
     const role = (session as any)?.user?.role
-    if (!session) return res.status(401).json({ error: 'Unauthorized' })
-    if (!ALLOWED_ROLES.includes(role)) return res.status(403).json({ error: 'Forbidden' })
+    const denial = permissionError(role, 'gallery.manage')
+    if (denial) return res.status(denial.status).json({ error: denial.message })
     if (!isSameOriginRequest(req.headers.origin, req.headers.host)) return res.status(403).json({ error: 'Cross-origin request blocked' })
 
     if (req.method === 'POST') {

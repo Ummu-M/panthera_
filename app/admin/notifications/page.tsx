@@ -4,15 +4,15 @@ import { ArrowLeft, Bell } from 'lucide-react'
 import { authOptions } from '@/app/lib/auth'
 import { theme } from '@/lib/theme'
 import NotificationComposer from './NotificationComposer'
+import { canSendNotifications } from '@/lib/permissions'
 
 const C = theme
-const ALLOWED_ROLES = ['SYSTEM_ADMIN', 'SECRETARY', 'RSL']
 
 export default async function NotificationsPage() {
   const session = await getServerSession(authOptions as any)
   const role = (session as any)?.user?.role
 
-  if (!ALLOWED_ROLES.includes(role)) {
+  if (!canSendNotifications(role)) {
     return <main style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', background: C.forest950, color: C.text, padding: 24 }}>Access denied</main>
   }
 

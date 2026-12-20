@@ -2,15 +2,19 @@ import type { NextApiRequest, NextApiResponse } from 'next'
 import { getServerSession } from 'next-auth/next'
 import { authOptions } from '@/app/lib/auth'
 import { prisma } from '@/lib/prisma'
-
-const ALLOWED_ROLES = ['SYSTEM_ADMIN', 'QUARTERMASTER', 'RSL']
+import { permissionError } from '@/lib/permissions'
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   const session = await getServerSession(req, res, authOptions as any)
   const role = (session as any)?.user?.role
 
-  if (!session) return res.status(401).json({ error: 'Unauthorized' })
-  if (!ALLOWED_ROLES.includes(role)) return res.status(403).json({ error: 'Forbidden' })
+  if (req.method !== 'GET' && req.method !== 'POST' && req.method !== 'PATCH' && req.method !== 'PUT' && req.method !== 'DELETE') {
+    res.setHeader('Allow', ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'])
+    return res.status(405).json({ error: 'Method not allowed' })
+  }
+  const permission = req.method === 'GET' ? 'inventory.read' : 'inventory.manage'
+  const denial = permissionError(role, permission)
+  if (denial) return res.status(denial.status).json({ error: denial.message })
 
   try {
     if (req.method === 'GET') {

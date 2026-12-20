@@ -3,9 +3,10 @@ import globals from 'globals'
 import reactHooks from 'eslint-plugin-react-hooks'
 import reactRefresh from 'eslint-plugin-react-refresh'
 import { defineConfig, globalIgnores } from 'eslint/config'
+import nextVitals from 'eslint-config-next/core-web-vitals'
 
 export default defineConfig([
-  globalIgnores(['dist', 'dist-check']),
+  ...nextVitals,
   {
     files: ['**/*.{js,jsx}'],
     extends: [
@@ -24,4 +25,21 @@ export default defineConfig([
       globals: globals.node,
     },
   },
+  {
+    rules: {
+      'no-unused-vars': 'warn',
+      'react-hooks/preserve-manual-memoization': 'warn',
+      'react-hooks/purity': 'warn',
+      'react-hooks/set-state-in-effect': 'warn',
+      'react/no-unescaped-entities': 'warn',
+    },
+  },
+  globalIgnores([
+    '.next/**',
+    'out/**',
+    'build/**',
+    'dist/**',
+    'dist-check/**',
+    'next-env.d.ts',
+  ]),
 ])

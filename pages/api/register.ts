@@ -1,121 +1,173 @@
+import { timingSafeEqual } from 'node:crypto'
 import type { NextApiRequest, NextApiResponse } from 'next'
+import bcrypt from 'bcrypt'
+import { Prisma } from '@prisma/client'
+import { getServerSession } from 'next-auth/next'
+import { z } from 'zod'
+import { authOptions } from '@/app/lib/auth'
 import { prisma } from '@/lib/prisma'
-import { createRegistrationIdentityKey, getMissingRequiredRegistrationFields, isSameRegistrant } from '@/lib/registration-identity'
+import { isSameOriginRequest } from '@/lib/security'
+import {
+  isAllowedGoogleRegistrationEmail,
+  kuRegistrationNumberSchema,
+  memberPasswordSchema,
+  normalizeKenyanMobilePhone,
+  usernameSchema
+} from '@/lib/member-intake'
+import { createRegistrationIdentityKey } from '@/lib/registration-identity'
+
+const onboardingSchema = z.object({
+  username: usernameSchema,
+  password: memberPasswordSchema,
+  registrationNumber: kuRegistrationNumberSchema,
+  phone: z.string().trim().min(9).max(24).transform(normalizeKenyanMobilePhone)
+    .pipe(z.string().regex(/^\+2547\d{8}$/)),
+  yearOfStudy: z.coerce.number().int().min(1).max(5),
+  crewPasscode: z.string().trim().max(128).optional().default('')
+}).strict()
+
+function isMatchingPasscode(received: string, expected: string) {
+  const receivedBytes = Buffer.from(received)
+  const expectedBytes = Buffer.from(expected)
+  return receivedBytes.length === expectedBytes.length && timingSafeEqual(receivedBytes, expectedBytes)
+}
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
-  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' })
-
-  const { email, name, phone, registrationNumber, school, course, yearOfStudy } = req.body || {}
-  const missingRequired = getMissingRequiredRegistrationFields({ email, name, phone, registrationNumber, school, course, yearOfStudy })
-  if (missingRequired.length > 0) {
-    return res.status(400).json({ error: `Please complete the required fields: ${missingRequired.join(', ')}.` })
+  if (req.method !== 'POST') {
+    res.setHeader('Allow', 'POST')
+    return res.status(405).json({ error: 'Method not allowed' })
+  }
+  if (!isSameOriginRequest(req.headers.origin, req.headers.host)) {
+    return res.status(403).json({ error: 'Cross-origin request blocked' })
   }
 
-  const normalizedEmail = email.trim().toLowerCase()
-  const normalizedName = name.trim()
-  const normalizedPhone = phone.trim()
-  const normalizedRegistrationNumber = registrationNumber.trim()
-  const normalizedSchool = school.trim()
-  const normalizedCourse = course.trim()
-  const normalizedYear = Number(yearOfStudy)
+  const parsed = onboardingSchema.safeParse(req.body)
+  if (!parsed.success) {
+    return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Enter valid onboarding details.' })
+  }
 
   try {
-    const existing = await prisma.user.findFirst({
-      where: { email: { equals: normalizedEmail, mode: 'insensitive' } },
+    const session = await getServerSession(req, res, authOptions)
+    const userId = (session as { user?: { id?: string; email?: string | null } } | null)?.user?.id
+    if (!userId) return res.status(401).json({ error: 'Sign in with your Google account to complete registration.' })
+
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
       include: { role: true }
     })
-    const status = String(existing?.membershipStatus || '').toLowerCase()
-
-    if (existing) {
-      if (existing.role?.name === 'SYSTEM_ADMIN') {
-        return res.status(403).json({ error: 'System administrator accounts do not use student registration.' })
-      }
-
-      if (status === 'pending') {
-        return res.status(409).json({ error: 'An account already exists for this email and is already pending review.' })
-      }
-
-      if (status === 'approved') {
-        return res.status(409).json({ error: 'An account already exists for this email and is already approved. Please sign in.' })
-      }
+    if (!user || !session?.user?.email || user.email.toLowerCase() !== session.user.email.toLowerCase()) {
+      return res.status(401).json({ error: 'Your signed-in account could not be verified.' })
+    }
+    if (!isAllowedGoogleRegistrationEmail(user.email, process.env.ADMIN_EMAIL)) {
+      return res.status(403).json({ error: 'Use your verified KU student Google account to register.' })
+    }
+    if (user.role?.name === 'ADMIN' || user.role?.name === 'SYSTEM_ADMIN') {
+      return res.status(403).json({ error: 'Administrator accounts do not use student onboarding.' })
     }
 
-    const registrantDetails = {
-      name: normalizedName,
-      phone: normalizedPhone,
-      registrationNumber: normalizedRegistrationNumber
-    }
-    const identityCandidates = await prisma.user.findMany({
-      where: {
-        OR: [
-          { registrationNumber: { equals: registrantDetails.registrationNumber, mode: 'insensitive' as const } },
-          { name: { equals: registrantDetails.name, mode: 'insensitive' as const } }
-        ],
-        role: { isNot: { name: 'SYSTEM_ADMIN' } }
-      },
-      select: { id: true, name: true, phone: true, registrationNumber: true }
+    const googleAccount = await prisma.account.findFirst({
+      where: { userId: user.id, provider: 'google' },
+      select: { id: true }
     })
-    const duplicate = identityCandidates.some((candidate) =>
-      candidate.id !== existing?.id && isSameRegistrant(registrantDetails, candidate)
-    )
+    if (!googleAccount) return res.status(403).json({ error: 'Complete Google sign-in before submitting student details.' })
 
-    if (duplicate) {
-      return res.status(409).json({ error: 'An account already exists with these registration details. Please sign in or contact an administrator.' })
+    const configuredPasscode = process.env.CREW_INVITE_CODE?.trim()
+    if (parsed.data.crewPasscode) {
+      if (!configuredPasscode) return res.status(503).json({ error: 'Crew passcode entry is not enabled. Leave it blank to request leader approval.' })
+      if (!isMatchingPasscode(parsed.data.crewPasscode, configuredPasscode)) {
+        return res.status(403).json({ error: 'That crew passcode is not valid.' })
+      }
     }
 
-    const registrationIdentityKey = createRegistrationIdentityKey(registrantDetails)
+    if (user.registrationNumber) {
+      return res.status(200).json({ status: user.membershipStatus || 'pending', alreadyCompleted: true })
+    }
 
-    if (existing) {
-      const updated = await prisma.user.update({
-        where: { email: existing.email },
+    const registrationNumber = parsed.data.registrationNumber
+    const username = parsed.data.username
+    const registrationIdentityKey = createRegistrationIdentityKey({
+      name: user.name,
+      phone: parsed.data.phone,
+      registrationNumber
+    })
+    const [registrationOwner, usernameOwner, phoneCandidates, credentialOwner] = await Promise.all([
+      prisma.user.findFirst({
+        where: {
+          id: { not: user.id },
+          registrationNumber: { equals: registrationNumber, mode: 'insensitive' }
+        },
+        select: { id: true }
+      }),
+      prisma.user.findUnique({
+        where: { username },
+        select: { id: true }
+      }),
+      prisma.user.findMany({
+        where: { id: { not: user.id }, phone: { not: null } },
+        select: { id: true, phone: true }
+      }),
+      prisma.memberCredential.findUnique({
+        where: { phone: parsed.data.phone },
+        select: { userId: true }
+      })
+    ])
+    if (registrationOwner) return res.status(409).json({ error: 'That KU registration number is already in use.' })
+    if (usernameOwner) return res.status(409).json({ error: 'That username is already in use.' })
+    if (phoneCandidates.some((candidate) => normalizeKenyanMobilePhone(candidate.phone || '') === parsed.data.phone)
+      || (credentialOwner && credentialOwner.userId !== user.id)) {
+      return res.status(409).json({ error: 'That phone number is already linked to another member.' })
+    }
+
+    const memberRole = await prisma.role.upsert({
+      where: { name: 'MEMBER' },
+      update: { label: 'Member' },
+      create: { name: 'MEMBER', label: 'Member' }
+    })
+    const membershipStatus = parsed.data.crewPasscode && configuredPasscode ? 'approved' : 'pending'
+    const passwordHash = await bcrypt.hash(parsed.data.password, 12)
+    const updatedUser = await prisma.$transaction(async (transaction) => {
+      const updated = await transaction.user.update({
+        where: { id: user.id },
         data: {
-          name: normalizedName,
-          phone: normalizedPhone,
-          registrationNumber: normalizedRegistrationNumber,
+          registrationNumber,
           registrationIdentityKey,
-          school: normalizedSchool,
-          course: normalizedCourse,
-          yearOfStudy: normalizedYear,
-          membershipStatus: 'pending',
-          registrationFeePaid: false
+          username,
+          phone: parsed.data.phone,
+          yearOfStudy: parsed.data.yearOfStudy,
+          roleId: memberRole.id,
+          membershipStatus
+        },
+        select: { membershipStatus: true }
+      })
+      await transaction.memberCredential.upsert({
+        where: { userId: user.id },
+        create: {
+          userId: user.id,
+          phone: parsed.data.phone,
+          passwordHash
+        },
+        update: {
+          phone: parsed.data.phone,
+          passwordHash,
+          mustChangePassword: false,
+          failedAttempts: 0,
+          lockedUntil: null
         }
       })
-
-      return res.status(200).json({ user: updated, message: 'Registration updated and resubmitted for review.' })
-    }
-
-    const role = await prisma.role.findUnique({ where: { name: 'MEMBER' } })
-    if (!role) return res.status(500).json({ error: 'Default role not found' })
-
-    const user = await prisma.user.create({
-      data: {
-        email: normalizedEmail,
-        name: normalizedName,
-        phone: normalizedPhone,
-        registrationNumber: normalizedRegistrationNumber,
-        registrationIdentityKey,
-        school: normalizedSchool,
-        course: normalizedCourse,
-        yearOfStudy: normalizedYear,
-        role: { connect: { id: role.id } },
-        membershipStatus: 'pending',
-        registrationFeePaid: false
-      }
+      return updated
     })
 
-    return res.status(201).json({ user, message: 'Registration submitted successfully. Pending verification.' })
-  } catch (err: any) {
-    console.error('register error', err)
-    if (err?.code === 'P2002') {
-      const target = Array.isArray(err?.meta?.target) ? err.meta.target : []
-      if (target.includes('registrationIdentityKey')) {
-        return res.status(409).json({ error: 'An account already exists with these registration details. Please sign in or contact an administrator.' })
-      }
-      const field = target.includes('registrationNumber')
-        ? 'KU registration number'
-        : 'email'
-      return res.status(409).json({ error: `An account already exists with this ${field}. Please sign in instead.` })
+    return res.status(200).json({
+      status: updatedUser.membershipStatus,
+      message: updatedUser.membershipStatus === 'approved'
+        ? 'Registration complete. Your crew passcode approved your account.'
+        : 'Registration complete. Your account is waiting for leader approval.'
+    })
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      return res.status(409).json({ error: 'That username, registration number, or phone number is already in use.' })
     }
-    return res.status(500).json({ error: err.message || 'Server error' })
+    console.error('member onboarding failed', error)
+    return res.status(500).json({ error: 'Unable to complete onboarding right now.' })
   }
 }

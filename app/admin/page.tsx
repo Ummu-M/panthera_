@@ -6,6 +6,8 @@ import { prisma } from '@/lib/prisma'
 import { theme } from '@/lib/theme'
 import UsersTable from './users/UsersTable'
 import { CrewCard, CrewEmptyState } from '../components/CrewCard'
+import { hasPermission } from '@/lib/permissions'
+import { formatCrewDate } from '@/lib/admin-formatters'
 
 const C = theme
 
@@ -13,7 +15,7 @@ export default async function UsersPage() {
   const session = await getServerSession(authOptions as any)
   const role = (session as any)?.user?.role
 
-  if (role !== 'SYSTEM_ADMIN' && role !== 'SECRETARY' && role !== 'RSL') {
+  if (!hasPermission(role, 'members.assignRole')) {
     return (
       <main style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', background: C.forest950, color: C.text, padding: 24, fontFamily: 'var(--font-body)' }}>
         <div style={{ maxWidth: 440, background: '#ffffff', border: `1px solid ${C.border}`, borderRadius: 16, padding: 30, boxShadow: '0 14px 36px rgba(18,36,53,0.1)' }}>
@@ -25,7 +27,12 @@ export default async function UsersPage() {
 
   const [users, payments, inventory, events] = await Promise.all([
     prisma.user.findMany({
-      where: { role: { isNot: { name: 'SYSTEM_ADMIN' } } },
+      where: {
+        AND: [
+          { role: { isNot: { name: 'SYSTEM_ADMIN' } } },
+          ...((session as any)?.user?.email ? [{ NOT: { email: { equals: (session as any).user.email, mode: 'insensitive' as const } } }] : [])
+        ]
+      },
       include: { role: true },
       orderBy: { createdAt: 'desc' }
     }),
@@ -79,7 +86,7 @@ export default async function UsersPage() {
 
         <section style={{ background: '#ffffff', border: `1px solid ${C.border}`, borderRadius: 12, padding: 20, marginTop: 20 }}>
           <h2 style={{ margin: '0 0 12px', fontSize: 19, color: C.text, fontFamily: 'var(--font-display)', fontWeight: 500 }}>Recent activity</h2>
-          {recentActivity.length === 0 ? <CrewEmptyState>The command centre is ready. Member, treasury, and field activity will appear here as the crew gets moving.</CrewEmptyState> : recentActivity.map((item, index) => <div key={`${item.label}-${index}`} style={{ display: 'flex', justifyContent: 'space-between', gap: 16, padding: '10px 0', borderBottom: index === recentActivity.length - 1 ? 'none' : `1px solid ${C.border}`, fontSize: 13 }}><span>{item.label}</span><span style={{ color: C.muted, whiteSpace: 'nowrap' }}>{item.date.toLocaleDateString()}</span></div>)}
+          {recentActivity.length === 0 ? <CrewEmptyState>The command centre is ready. Member, treasury, and field activity will appear here as the crew gets moving.</CrewEmptyState> : recentActivity.map((item, index) => <div key={`${item.label}-${index}`} style={{ display: 'flex', justifyContent: 'space-between', gap: 16, padding: '10px 0', borderBottom: index === recentActivity.length - 1 ? 'none' : `1px solid ${C.border}`, fontSize: 13 }}><span>{item.label}</span><span style={{ color: C.muted, whiteSpace: 'nowrap' }}>{formatCrewDate(item.date)}</span></div>)}
         </section>
 
         <section style={{ marginTop: 28 }}>
@@ -100,6 +107,7 @@ export default async function UsersPage() {
             id: user.id,
             roleId: user.roleId,
             name: user.name,
+            username: user.username,
             email: user.email,
             registrationNumber: user.registrationNumber,
             yearOfStudy: user.yearOfStudy,
@@ -108,6 +116,8 @@ export default async function UsersPage() {
             course: user.course,
             role: user.role?.name || null,
             membershipStatus: user.membershipStatus,
+            membershipFeeStatus: user.membershipFeeStatus,
+            paidAt: user.paidAt?.toISOString() || null,
             registrationFeePaid: user.registrationFeePaid,
             registrationFeeYear: user.registrationFeeYear,
             registrationFeeAmount: user.registrationFeeAmount

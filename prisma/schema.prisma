@@ -8,6 +8,11 @@ datasource db {
   directUrl = env("DIRECT_URL")
 }
 
+enum MembershipFeeStatus {
+  PAID
+  UNPAID
+}
+
 model Role {
   id        String   @id @default(uuid())
   name      String   @unique
@@ -20,6 +25,7 @@ model Role {
 model User {
   id                    String    @id @default(uuid())
   email                 String    @unique
+  username              String?   @unique
   emailVerified         DateTime?
   name                  String?
   image                 String?
@@ -38,10 +44,35 @@ model User {
   registrationFeeAmount Float?
   registrationFeePaidAt DateTime?
   registrationFeeYear   Int?
+  membershipFeeStatus   MembershipFeeStatus @default(UNPAID)
+  paidAt                DateTime?
+  paidById              String?
+  eventEmailOptOut      Boolean   @default(false)
   accounts              Account[]
   sessions              Session[]
   role                  Role?     @relation(fields: [roleId], references: [id])
   pushSubscriptions     PushSubscription[]
+  memberCredential     MemberCredential?
+  notifications        Notification[] @relation("NotificationRecipient")
+  sentNotifications    Notification[] @relation("NotificationSender")
+  notificationLastSentAt DateTime?
+  feeMarkedBy           User?     @relation("MembershipFeeMarker", fields: [paidById], references: [id], onDelete: SetNull)
+  feesMarkedPaid        User[]    @relation("MembershipFeeMarker")
+}
+
+model MemberCredential {
+  id             String   @id @default(uuid())
+  userId         String   @unique
+  phone          String?  @unique
+  passwordHash   String
+  mustChangePassword Boolean @default(false)
+  failedAttempts Int      @default(0)
+  lockedUntil    DateTime?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([lockedUntil])
 }
 
 model Account {
@@ -99,6 +130,40 @@ model Event {
   createdBy   String
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+  notifications Notification[]
+  emailDeliveries EventEmailLog[]
+}
+
+model Notification {
+  id        String   @id @default(uuid())
+  userId    String
+  senderId  String?
+  eventId   String?
+  title     String
+  body      String
+  url       String?
+  readAt    DateTime?
+  createdAt DateTime @default(now())
+  user      User     @relation("NotificationRecipient", fields: [userId], references: [id], onDelete: Cascade)
+  sender    User?    @relation("NotificationSender", fields: [senderId], references: [id], onDelete: SetNull)
+  event     Event?   @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, eventId])
+  @@index([userId, readAt, createdAt])
+}
+
+model EventEmailLog {
+  id        String   @id @default(uuid())
+  eventId   String
+  email     String
+  status    String
+  error     String?
+  sentAt    DateTime?
+  createdAt DateTime @default(now())
+  event     Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, email])
+  @@index([status, createdAt])
 }
 
 model Photo {
@@ -120,6 +185,21 @@ model Payment {
   updatedAt DateTime @updatedAt
   type      String   @default("income")
   purpose   String?
+}
+
+model PaymentLog {
+  id              String              @id @default(uuid())
+  memberId        String
+  memberEmail     String
+  actorId         String?
+  actorEmail      String
+  previousStatus  MembershipFeeStatus
+  newStatus       MembershipFeeStatus
+  amount          Int                 @default(100)
+  createdAt       DateTime            @default(now())
+
+  @@index([memberId, createdAt])
+  @@index([actorId, createdAt])
 }
 
 model InventoryItem {

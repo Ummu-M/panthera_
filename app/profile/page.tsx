@@ -4,6 +4,9 @@ import { authOptions } from '../lib/auth'
 import { prisma } from '@/lib/prisma'
 import { theme } from '@/lib/theme'
 import ProfileForm from './ProfileForm'
+import PasswordSettings from './PasswordSettings'
+import EventEmailPreference from './EventEmailPreference'
+import { hasPermission } from '@/lib/permissions'
 
 export const dynamic = 'force-dynamic'
 
@@ -22,7 +25,8 @@ export default async function ProfilePage() {
 
   const email = (session as any)?.user?.email
   const sessionName = (session as any)?.user?.name
-  const isSystemAdmin = (session as any)?.user?.role === 'SYSTEM_ADMIN'
+  const role = (session as any)?.user?.role
+  const isAdmin = hasPermission(role, 'profile.readAny')
 
   if (!email) {
     return (
@@ -59,7 +63,7 @@ export default async function ProfilePage() {
             {profileWarning}
           </div>
         )}
-        {isSystemAdmin ? (
+        {isAdmin ? (
           <section style={{ background: '#ffffff', border: `1px solid ${C.border}`, borderRadius: 16, padding: 28, marginTop: 24, boxShadow: '0 14px 36px rgba(18,36,53,0.08)' }}>
             <h2 style={{ margin: '0 0 8px', color: C.text, fontSize: 21, fontFamily: 'var(--font-display)', fontWeight: 500 }}>Administrator account</h2>
             <p style={{ margin: 0, color: C.muted, lineHeight: 1.6, fontSize: 14 }}>This account has system administration access and is not a student membership profile.</p>
@@ -67,17 +71,21 @@ export default async function ProfilePage() {
             <div style={{ marginTop: 4, color: C.muted, fontSize: 13 }}>{email}</div>
           </section>
         ) : (
-          <ProfileForm profile={{
-            name: user?.name || sessionName,
-            email: user?.email || email,
-            registrationNumber: user?.registrationNumber,
-            phone: user?.phone,
-            school: user?.school,
-            course: user?.course,
-            yearOfStudy: user?.yearOfStudy,
-            membershipStatus: user?.membershipStatus
-          }} />
+          <>
+            <ProfileForm profile={{
+              name: user?.name || sessionName,
+              email: user?.email || email,
+              registrationNumber: user?.registrationNumber,
+              phone: user?.phone,
+              school: user?.school,
+              course: user?.course,
+              yearOfStudy: user?.yearOfStudy,
+              membershipStatus: user?.membershipStatus
+            }} readOnly={!hasPermission(role, 'profile.updateOwn')} />
+            <EventEmailPreference />
+          </>
         )}
+        <PasswordSettings initialUsername={user?.username || (session as any)?.user?.username || ''} />
       </div>
     </main>
   )

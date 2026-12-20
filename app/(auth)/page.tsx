@@ -1,8 +1,8 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { getProviders, signIn, signOut, useSession } from 'next-auth/react'
-import Image from 'next/image'
+import { useEffect, useMemo, useState } from 'react'
+import { signOut, useSession } from 'next-auth/react'
+import { useRouter } from 'next/navigation'
 import {
   Calendar, Clock, MapPin, Mail, Music2, Users, Shield,
   Plus, Trash2, Tag, Image as ImageIcon, Upload, Pencil, Check, X
@@ -10,9 +10,8 @@ import {
 import { FaInstagram, FaWhatsapp } from 'react-icons/fa'
 import { theme } from '@/lib/theme'
 import { DEFAULT_LEADERSHIP } from '@/lib/leadership'
-import type { LeadershipEntry } from '@/lib/leadership'
-import { getMissingRequiredRegistrationFields } from '@/lib/registration-identity'
 import { CrewCard, CrewEmptyState, InitialsBadge } from '@/app/components/CrewCard'
+import { hasPermission } from '@/lib/permissions'
 
 const C = theme
 
@@ -67,86 +66,23 @@ const secondaryBtn = {
   cursor: 'pointer'
 } as const
 
-function GoogleMark() {
-  return (
-    <svg className="auth-google-icon" viewBox="0 0 48 48" aria-hidden="true">
-      <path fill="#4285F4" d="M43.6 24.5c0-1.4-.1-2.8-.4-4.1H24v7.8h11a9.4 9.4 0 0 1-4.1 6.2v5.1h6.6c3.9-3.6 6.1-8.8 6.1-15Z" />
-      <path fill="#34A853" d="M24 44c5.5 0 10.1-1.8 13.5-4.9l-6.6-5.1c-1.8 1.2-4 2-6.9 2-5.3 0-9.8-3.6-11.4-8.4H5.8v5.3A20 20 0 0 0 24 44Z" />
-      <path fill="#FBBC05" d="M12.6 27.6a12 12 0 0 1 0-7.2v-5.3H5.8a20 20 0 0 0 0 17.8l6.8-5.3Z" />
-      <path fill="#EA4335" d="M24 12c3 0 5.7 1 7.8 3.1l5.8-5.8C34.1 6 29.5 4 24 4A20 20 0 0 0 5.8 15.1l6.8 5.3C14.2 15.6 18.7 12 24 12Z" />
-    </svg>
-  )
-}
-
 export default function AuthPage() {
   const { data: session, status } = useSession()
-  const [view, setView] = useState<'landing' | 'signin' | 'join'>('landing')
-  const [email, setEmail] = useState('')
-  const [name, setName] = useState('')
-  const [phone, setPhone] = useState('')
-  const [registrationNumber, setRegistrationNumber] = useState('')
-  const [school, setSchool] = useState('')
-  const [course, setCourse] = useState('')
-  const [year, setYear] = useState('')
-  const [statusMessage, setStatusMessage] = useState('')
-  const [authLoading, setAuthLoading] = useState(false)
-  const [emailSignInAvailable, setEmailSignInAvailable] = useState<boolean | null>(null)
-  const [emailCodeSent, setEmailCodeSent] = useState(false)
-  const [emailCode, setEmailCode] = useState('')
-  const authDialogRef = useRef<HTMLDivElement>(null)
+  const router = useRouter()
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('view') === 'signin') router.replace('/login')
+    if (params.get('view') === 'join') router.replace('/register')
+  }, [router])
 
   const isLoggedIn = useMemo(() => status === 'authenticated' && !!session, [session, status])
   const role = (session as any)?.user?.role
   const membershipStatus = (session as any)?.user?.membershipStatus || 'not_started'
-  const isAdmin = role === 'SYSTEM_ADMIN' || role === 'SECRETARY' || role === 'RSL'
-  const canManageEvents = isAdmin || role === 'OG'
-  const canEditLeadership = role === 'RSL' || role === 'CREW_LEADER'
+  const isAdmin = hasPermission(role, 'members.assignRole')
+  const canManageEvents = hasPermission(role, 'events.manage')
+  const canEditLeadership = hasPermission(role, 'leadership.manage')
   const isPending = role === 'PENDING' || membershipStatus === 'pending'
-
-  useEffect(() => {
-    let active = true
-    void getProviders()
-      .then((providers) => {
-        if (active) setEmailSignInAvailable(!!providers?.['email-code'])
-      })
-      .catch(() => {
-        if (active) setEmailSignInAvailable(false)
-      })
-    return () => { active = false }
-  }, [])
-
-  useEffect(() => {
-    if (view !== 'signin' && view !== 'join') return
-
-    const dialog = authDialogRef.current
-    const focusableSelector = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-    const initialFocus = dialog?.querySelector<HTMLElement>('[data-auth-initial-focus]')
-    initialFocus?.focus()
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setView('landing')
-        return
-      }
-      if (event.key !== 'Tab' || !dialog) return
-
-      const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(focusableSelector))
-        .filter((element) => element.offsetParent !== null)
-      const first = focusable[0]
-      const last = focusable[focusable.length - 1]
-      if (!first || !last) return
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault()
-        last.focus()
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault()
-        first.focus()
-      }
-    }
-
-    document.addEventListener('keydown', handleKeyDown)
-    return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [view])
 
   // Events — fetched from /api/events, backed by the existing Event model.
   const [events, setEvents] = useState<any[]>([])
@@ -154,6 +90,8 @@ export default function AuthPage() {
   const [eventForm, setEventForm] = useState({ title: '', tag: '', description: '', startAt: '', endAt: '' })
   const [editingEventId, setEditingEventId] = useState<string | null>(null)
   const [eventMsg, setEventMsg] = useState('')
+  const [emailFailures, setEmailFailures] = useState<{ id: string; email: string; error: string | null; createdAt: string; event: { title: string } }[]>([])
+  const [emailFailuresError, setEmailFailuresError] = useState('')
 
   // Gallery — fetched from /api/gallery, backed by the existing Photo model.
   const [photos, setPhotos] = useState<any[]>([])
@@ -161,7 +99,7 @@ export default function AuthPage() {
   const [photoCaption, setPhotoCaption] = useState('')
   const [photoPreview, setPhotoPreview] = useState<string | null>(null)
   const [photoMsg, setPhotoMsg] = useState('')
-  const [leadership, setLeadership] = useState<LeadershipEntry[]>(() => DEFAULT_LEADERSHIP.map((leader) => ({ ...leader, assigned: false })))
+  const [leadership, setLeadership] = useState(() => DEFAULT_LEADERSHIP.map((leader) => ({ ...leader })))
   const [editingLeader, setEditingLeader] = useState<string | null>(null)
   const [leaderNameDraft, setLeaderNameDraft] = useState('')
   const [leadershipMsg, setLeadershipMsg] = useState('')
@@ -180,28 +118,37 @@ export default function AuthPage() {
       .catch(() => setPhotos([]))
       .finally(() => setPhotosLoading(false))
 
-    const refreshLeadership = async () => {
-      try {
-        const response = await fetch('/api/leadership', { cache: 'no-store' })
-        if (!response.ok) return
-        const data = await response.json()
+    fetch('/api/leadership')
+      .then((r) => r.json())
+      .then((data) => {
         if (Array.isArray(data)) setLeadership(data)
-      } catch {
-        // Keep the last loaded roster visible if a refresh fails.
+      })
+      .catch(() => {})
+  }, [])
+
+  useEffect(() => {
+    if (!canManageEvents) return
+    let active = true
+    const loadFailures = async () => {
+      try {
+        const response = await fetch('/api/admin/event-email-logs')
+        const data = await response.json()
+        if (!response.ok) throw new Error(data?.error || 'Unable to load event email failures.')
+        if (active) {
+          setEmailFailures(Array.isArray(data.failures) ? data.failures : [])
+          setEmailFailuresError('')
+        }
+      } catch (error) {
+        if (active) setEmailFailuresError(error instanceof Error ? error.message : 'Unable to load event email failures.')
       }
     }
-
-    void refreshLeadership()
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') void refreshLeadership()
-    }
-    window.addEventListener('focus', refreshLeadership)
-    document.addEventListener('visibilitychange', onVisibilityChange)
+    void loadFailures()
+    const interval = window.setInterval(() => { void loadFailures() }, 15_000)
     return () => {
-      window.removeEventListener('focus', refreshLeadership)
-      document.removeEventListener('visibilitychange', onVisibilityChange)
+      active = false
+      window.clearInterval(interval)
     }
-  }, [])
+  }, [canManageEvents])
 
   const saveLeaderName = async (roleKey: string) => {
     setSavingLeader(true)
@@ -217,7 +164,7 @@ export default function AuthPage() {
         setLeadershipMsg(data?.error || 'Unable to update this name.')
         return
       }
-      setLeadership((current) => current.map((leader) => leader.roleKey === roleKey ? { ...data, assigned: false } : leader))
+      setLeadership((current) => current.map((leader) => leader.roleKey === roleKey ? data : leader))
       setEditingLeader(null)
       setLeadershipMsg('Crew roster updated.')
     } catch {
@@ -309,81 +256,25 @@ export default function AuthPage() {
     }
   }
 
-  const requiredFieldsMissing = getMissingRequiredRegistrationFields({
-    name,
-    email,
-    phone,
-    registrationNumber,
-    school,
-    course,
-    yearOfStudy: year
-  })
-
-  const handleCreateAccount = async () => {
-    const missingRequired = getMissingRequiredRegistrationFields({
-      name,
-      email,
-      phone,
-      registrationNumber,
-      school,
-      course,
-      yearOfStudy: year
-    })
-
-    if (missingRequired.length > 0) {
-      setStatusMessage(`Please complete the required fields: ${missingRequired.join(', ')}.`)
-      return
-    }
-
-    try {
-      const response = await fetch('/api/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: email.trim(),
-          name: name.trim(),
-          phone: phone.trim(),
-          school: school.trim(),
-          course: course.trim(),
-          yearOfStudy: year || null,
-          registrationNumber: registrationNumber.trim()
-        })
-      })
-
-      const data = await response.json()
-      if (!response.ok) {
-        setStatusMessage(data?.error || 'Could not submit your registration.')
-        return
-      }
-
-      setStatusMessage(data?.message || 'Registration submitted successfully. Pending verification.')
-      setView('landing')
-    } catch (error) {
-      console.error(error)
-      setStatusMessage('Something went wrong while submitting your registration.')
-    }
-  }
-
   useEffect(() => {
-    if (session?.user?.email) {
-      setEmail(session.user.email)
-    }
-    if (session?.user?.name) {
-      setName(session.user.name)
-    }
-  }, [session])
-
-  useEffect(() => {
-    if (isLoggedIn && isPending) {
-      setView('landing')
-    }
+    if (isLoggedIn && isPending) router.replace('/pending-approval')
     if (isLoggedIn && isAdmin) {
       window.location.href = '/admin'
     }
     if (isLoggedIn && !isAdmin && role !== 'OG' && !isPending) {
       window.location.href = '/dashboard'
     }
-  }, [isLoggedIn, isAdmin, isPending, role])
+  }, [isLoggedIn, isAdmin, isPending, role, router])
+
+  // Send admins straight to the admin panel right after they land here
+  // signed in — members still go to the regular dashboard. Once inside,
+  // the top nav lets an admin freely switch back to the member dashboard;
+  // this only decides the very first screen after login.
+  useEffect(() => {
+    if (isLoggedIn && isAdmin) {
+      window.location.href = '/admin'
+    }
+  }, [isLoggedIn, isAdmin])
 
   if (isLoggedIn && isPending) {
     return (
@@ -414,8 +305,6 @@ export default function AuthPage() {
     )
   }
 
-  if (isLoggedIn && role !== 'OG') return null
-
   if (isLoggedIn) {
     return (
       <main style={{ ...bgStyle, display: 'grid', placeItems: 'center', padding: 24 }}>
@@ -434,241 +323,12 @@ export default function AuthPage() {
           </div>
 
           <div style={{ display: 'grid', gap: 12 }}>
-            <button onClick={() => (window.location.href = '/dashboard')} style={primaryBtn}>
-              Open dashboard
+            <button onClick={() => (window.location.href = isAdmin ? '/admin' : '/dashboard')} style={primaryBtn}>
+              {isAdmin ? 'Open admin panel' : 'Open dashboard'}
             </button>
             <button onClick={() => signOut({ callbackUrl: '/' })} style={secondaryBtn}>
               Sign out
             </button>
-          </div>
-        </div>
-      </main>
-    )
-  }
-
-  if (view === 'signin') {
-    return (
-      <main className="auth-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setView('landing') }}>
-        <div className="auth-dialog" ref={authDialogRef} role="dialog" aria-modal="true" aria-labelledby="auth-title">
-          <div className="auth-brand-row">
-            <Image className="auth-brand-logo" src="/pantheralogo.png" width={44} height={44} alt="Panthera Rover Crew crest" />
-            <span className="auth-brand-name">
-              <span>Panthera</span>
-              <span className="auth-brand-subname">Rover Crew</span>
-            </span>
-            <button className="auth-close" type="button" onClick={() => setView('landing')} aria-label="Close sign in">
-              <X size={18} />
-            </button>
-          </div>
-
-          <h1 className="auth-title" id="auth-title">Welcome back</h1>
-          <p className="auth-subtitle">Welcome back to the crew.</p>
-
-          <div className="auth-controls">
-            <button
-              className="auth-google-button"
-              data-auth-initial-focus
-              disabled={authLoading}
-              onClick={() => {
-                setAuthLoading(true)
-                void signIn('google', { callbackUrl: '/' }).finally(() => setAuthLoading(false))
-              }}
-            >
-              <GoogleMark />
-              {authLoading ? 'Opening Google…' : 'Continue with Google'}
-            </button>
-
-            <div className="auth-divider" aria-label="or"><span>or</span></div>
-
-            <label className="auth-label" htmlFor="signin-email">Email address</label>
-            <input
-              id="signin-email"
-              type="email"
-              value={email}
-              onChange={(e) => {
-                setEmail(e.target.value)
-                setEmailCodeSent(false)
-                setEmailCode('')
-              }}
-              placeholder="you@example.com"
-              autoComplete="email"
-              className="auth-input"
-            />
-
-            {emailSignInAvailable === false ? (
-              <p className="auth-email-unavailable" role="status">
-                Email verification codes are not configured yet. Use Google for now.
-              </p>
-            ) : null}
-            {emailCodeSent ? (
-              <>
-                <label className="auth-label" htmlFor="signin-code">Verification code</label>
-                <input
-                  id="signin-code"
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  pattern="[0-9]{6}"
-                  maxLength={6}
-                  value={emailCode}
-                  onChange={(event) => setEmailCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
-                  placeholder="Enter 6-digit code"
-                  className="auth-input"
-                />
-              </>
-            ) : null}
-            <button
-              type="button"
-              className="auth-email-button"
-              disabled={authLoading || emailSignInAvailable !== true}
-              onClick={async () => {
-                if (!email.trim()) {
-                  setStatusMessage('Please enter your email first.')
-                  return
-                }
-                setAuthLoading(true)
-                setStatusMessage('')
-                try {
-                  if (!emailCodeSent) {
-                    const response = await fetch('/api/auth/email-code', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ email: email.trim() })
-                    })
-                    const data = await response.json()
-                    if (!response.ok) throw new Error(data?.error || 'Unable to send a verification code.')
-                    setEmailCodeSent(true)
-                    setStatusMessage(data.message || 'If an account exists for that email, a sign-in code has been sent.')
-                  } else {
-                    if (!/^\d{6}$/.test(emailCode)) {
-                      setStatusMessage('Enter the 6-digit verification code.')
-                      return
-                    }
-                    const result = await signIn('email-code', {
-                      email: email.trim(),
-                      code: emailCode,
-                      callbackUrl: '/',
-                      redirect: false
-                    })
-                    if (result?.error) {
-                      setStatusMessage("That code couldn't be verified. Check it or request a new one.")
-                      return
-                    }
-                    window.location.assign(result?.url || '/')
-                  }
-                } catch {
-                  setStatusMessage(emailCodeSent ? "That code couldn't be verified. Check it or request a new one." : "Couldn't send a verification code. Please try again.")
-                } finally {
-                  setAuthLoading(false)
-                }
-              }}
-            >
-              {authLoading ? (emailCodeSent ? 'Verifying code…' : 'Sending code…') : emailCodeSent ? 'Verify and sign in' : 'Continue with email'}
-            </button>
-          </div>
-
-          {statusMessage ? <div className="auth-message" role="status" aria-live="polite">{statusMessage}</div> : null}
-
-          <div className="auth-footer">
-            <button className="auth-mode-toggle" type="button" onClick={() => { setStatusMessage(''); setView('join') }}>
-              New to Panthera? Join the crew
-            </button>
-            <p className="auth-legal">By continuing, you agree to our <a href="/terms">Terms</a> and <a href="/privacy">Privacy Policy</a>.</p>
-          </div>
-        </div>
-      </main>
-    )
-  }
-
-  if (view === 'join') {
-    return (
-      <main className="auth-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setView('landing') }}>
-        <div className="auth-dialog auth-dialog-join" ref={authDialogRef} role="dialog" aria-modal="true" aria-labelledby="auth-title">
-          <div className="auth-brand-row">
-            <Image className="auth-brand-logo" src="/pantheralogo.png" width={44} height={44} alt="Panthera Rover Crew crest" />
-            <span className="auth-brand-name">
-              <span>Panthera</span>
-              <span className="auth-brand-subname">Rover Crew</span>
-            </span>
-            <button className="auth-close" type="button" onClick={() => setView('landing')} aria-label="Close join crew">
-              <X size={18} />
-            </button>
-          </div>
-
-          <h1 className="auth-title" id="auth-title">Join the crew</h1>
-          <p className="auth-subtitle">Make your next chapter an adventure.</p>
-
-          <div className="auth-controls">
-            <button
-              className="auth-google-button"
-              data-auth-initial-focus
-              disabled={authLoading}
-              onClick={() => {
-                setAuthLoading(true)
-                void signIn('google', { callbackUrl: '/profile' }).finally(() => setAuthLoading(false))
-              }}
-            >
-              <GoogleMark />
-              {authLoading ? 'Opening Google…' : 'Join with Google'}
-            </button>
-
-            <div className="auth-divider" aria-label="or"><span>or</span></div>
-
-            <div className="auth-fields">
-              <div className="auth-field">
-                <label className="auth-label" htmlFor="join-name">Full name <span aria-hidden="true">*</span></label>
-                <input id="join-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Your full name" autoComplete="name" className="auth-input" required aria-required="true" />
-              </div>
-              <div className="auth-field">
-                <label className="auth-label" htmlFor="join-email">Email address <span aria-hidden="true">*</span></label>
-                <input id="join-email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Your KU email" type="email" autoComplete="email" className="auth-input" required aria-required="true" />
-              </div>
-              <div className="auth-field">
-                <label className="auth-label" htmlFor="join-phone">Phone number <span aria-hidden="true">*</span></label>
-                <input id="join-phone" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Your phone number" type="tel" autoComplete="tel" className="auth-input" required aria-required="true" />
-              </div>
-              <div className="auth-field">
-                <label className="auth-label" htmlFor="join-registration">Registration / student number <span aria-hidden="true">*</span></label>
-                <input id="join-registration" value={registrationNumber} onChange={(e) => setRegistrationNumber(e.target.value)} placeholder="Your KU number" className="auth-input" required aria-required="true" />
-              </div>
-              <div className="auth-field">
-                <label className="auth-label" htmlFor="join-school">School / faculty <span aria-hidden="true">*</span></label>
-                <input id="join-school" value={school} onChange={(e) => setSchool(e.target.value)} placeholder="Your school or faculty" className="auth-input" required aria-required="true" />
-              </div>
-              <div className="auth-field">
-                <label className="auth-label" htmlFor="join-course">Course / programme <span aria-hidden="true">*</span></label>
-                <input id="join-course" value={course} onChange={(e) => setCourse(e.target.value)} placeholder="Your course" className="auth-input" required aria-required="true" />
-              </div>
-              <div className="auth-field">
-                <label className="auth-label" htmlFor="join-year">Year of study <span aria-hidden="true">*</span></label>
-                <select id="join-year" value={year} onChange={(e) => setYear(e.target.value)} className="auth-input" required aria-required="true">
-                  <option value="">Select year of study</option>
-                  <option value="1">1st Year</option>
-                  <option value="2">2nd Year</option>
-                  <option value="3">3rd Year</option>
-                  <option value="4">4th Year</option>
-                  <option value="5">Postgraduate</option>
-                </select>
-              </div>
-            </div>
-
-            {requiredFieldsMissing.length > 0 ? (
-              <p role="status" aria-live="polite" style={{ margin: '12px 0 0', color: C.muted, fontSize: 12.5, lineHeight: 1.5 }}>
-                Complete all required details to submit. Still needed: {requiredFieldsMissing.join(', ')}.
-              </p>
-            ) : null}
-            <button onClick={handleCreateAccount} className="auth-submit-button" disabled={requiredFieldsMissing.length > 0} aria-disabled={requiredFieldsMissing.length > 0}>
-              Submit registration
-            </button>
-          </div>
-
-          {statusMessage ? <div className="auth-message" role="status" aria-live="polite">{statusMessage}</div> : null}
-
-          <div className="auth-footer">
-            <button className="auth-mode-toggle" type="button" onClick={() => { setStatusMessage(''); setView('signin') }}>
-              Already in the crew? Sign in
-            </button>
-            <p className="auth-legal">By continuing, you agree to our <a href="/terms">Terms</a> and <a href="/privacy">Privacy Policy</a>.</p>
           </div>
         </div>
       </main>
@@ -690,8 +350,8 @@ export default function AuthPage() {
           </div>
 
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-            <button onClick={() => setView('signin')} style={{ ...secondaryBtn, width: 'auto', padding: '12px 16px' }}>Sign in</button>
-            <button onClick={() => setView('join')} style={{ ...primaryBtn, width: 'auto', padding: '12px 16px' }}>Join Crew</button>
+            <button onClick={() => router.push('/login')} style={{ ...secondaryBtn, width: 'auto', padding: '12px 16px' }}>Sign in</button>
+            <button onClick={() => router.push('/register')} style={{ ...primaryBtn, width: 'auto', padding: '12px 16px' }}>Join Crew</button>
           </div>
         </header>
 
@@ -796,7 +456,7 @@ export default function AuthPage() {
                   )}
                   <div style={{ fontSize: 11.5, color: C.muted, marginTop: 1 }}>{leaderRole}</div>
                 </div>
-                {canEditLeadership && !leadership.find((entry) => entry.roleKey === roleKey)?.assigned ? editingLeader === roleKey ? (
+                {canEditLeadership ? editingLeader === roleKey ? (
                   <div style={{ display: 'flex', gap: 4 }}>
                     <button type="button" title="Save name" aria-label="Save name" disabled={savingLeader} onClick={() => void saveLeaderName(roleKey)} style={{ border: 0, background: 'transparent', color: C.gold600, cursor: 'pointer', padding: 5 }}><Check size={17} /></button>
                     <button type="button" title="Cancel edit" aria-label="Cancel edit" onClick={() => setEditingLeader(null)} style={{ border: 0, background: 'transparent', color: C.muted, cursor: 'pointer', padding: 5 }}><X size={17} /></button>
@@ -880,6 +540,21 @@ export default function AuthPage() {
               {eventMsg && <div style={{ marginTop: 10, fontSize: 12.5, color: C.gold600 }}>{eventMsg}</div>}
             </div>
           )}
+
+          {canManageEvents ? (
+            <div style={{ ...panelStyle, marginTop: 12, padding: 18 }}>
+              <div style={{ fontSize: 12, fontWeight: 700, color: C.text, textTransform: 'uppercase', letterSpacing: '0.08em' }}>Event email delivery failures</div>
+              {emailFailuresError ? <p role="alert" style={{ color: C.danger, fontSize: 12 }}>{emailFailuresError}</p> : null}
+              {!emailFailuresError && emailFailures.length === 0 ? <p style={{ marginBottom: 0, color: C.muted, fontSize: 12.5 }}>No failed event emails recorded.</p> : null}
+              {emailFailures.map((failure) => (
+                <div key={failure.id} style={{ marginTop: 10, paddingTop: 10, borderTop: `1px solid ${C.border}`, fontSize: 12.5 }}>
+                  <strong>{failure.event.title}</strong> · {failure.email}
+                  <div style={{ marginTop: 3, color: C.danger }}>{failure.error || 'Delivery failed.'}</div>
+                  <time style={{ display: 'block', marginTop: 3, color: C.muted, fontSize: 11 }}>{new Date(failure.createdAt).toLocaleString()}</time>
+                </div>
+              ))}
+            </div>
+          ) : null}
         </section>
 
         {/* Photo gallery */}

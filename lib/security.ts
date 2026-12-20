@@ -22,9 +22,8 @@ export function isSafeReportDataUrl(value: unknown) {
 }
 
 export function canAssignRole(actorRole: string, requestedRole: string, membershipStatus: string | null | undefined) {
-  return ANNUAL_ROLE_ASSIGNER_ROLES.some((role) => role === actorRole)
-    && requestedRole.length > 0
-    && requestedRole !== 'SYSTEM_ADMIN'
+  return hasPermission(actorRole, 'members.assignRole')
+    && APP_ROLES.includes(requestedRole as AppRole)
     && membershipStatus?.toLowerCase() === 'approved'
 }
 
@@ -36,4 +35,4 @@ export function isSameOriginRequest(origin: string | undefined, host: string | u
     return false
   }
 }
-import { ANNUAL_ROLE_ASSIGNER_ROLES } from '@/lib/leadership'
+import { APP_ROLES, hasPermission, type AppRole } from '@/lib/permissions'

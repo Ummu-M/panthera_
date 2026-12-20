@@ -36,7 +36,7 @@ export default function PrivacyPolicyPage() {
           <h2 style={sectionHeading}>1. Information we collect</h2>
           <p>When you register for or use the Service, we may collect:</p>
           <ul style={listStyle}>
-            <li>Your name and email address (via Google Sign-In or manual registration)</li>
+            <li>Your name and email address (provided during registration or through Google Sign-In)</li>
             <li>Phone number, faculty/school, course, and year of study, if you provide them</li>
             <li>Registration number and membership status</li>
             <li>Event attendance, service hour records, and badge progress associated with your account</li>

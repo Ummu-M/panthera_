@@ -4,6 +4,7 @@ import { authOptions } from '../../lib/auth'
 import { prisma } from '@/lib/prisma'
 import { theme } from '@/lib/theme'
 import UsersTable from './UsersTable'
+import { hasPermission } from '@/lib/permissions'
 
 const C = theme
 
@@ -11,7 +12,7 @@ export default async function UsersPage() {
   const session = await getServerSession(authOptions as any)
   const role = (session as any)?.user?.role
 
-  if (role !== 'SYSTEM_ADMIN' && role !== 'SECRETARY' && role !== 'RSL') {
+  if (!hasPermission(role, 'members.assignRole')) {
     return (
       <main style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', background: C.forest950, color: C.text, padding: 24, fontFamily: 'var(--font-body)' }}>
         <div style={{ maxWidth: 440, background: '#ffffff', border: `1px solid ${C.border}`, borderRadius: 16, padding: 30, boxShadow: '0 14px 36px rgba(18,36,53,0.1)' }}>
@@ -22,7 +23,6 @@ export default async function UsersPage() {
   }
 
   const users = await prisma.user.findMany({
-    where: { role: { isNot: { name: 'SYSTEM_ADMIN' } } },
     include: { role: true },
     orderBy: { createdAt: 'desc' }
   })
@@ -43,13 +43,14 @@ export default async function UsersPage() {
         <section style={{ marginTop: 20, padding: 16, background: '#fff', border: `1px solid ${C.border}`, borderRadius: 10 }}>
           <h2 style={{ margin: '0 0 6px', fontSize: 15, color: C.text }}>Annual crew role assignments</h2>
           <p style={{ margin: 0, color: C.muted, fontSize: 13, lineHeight: 1.6 }}>
-            The System Administrator and RSL can update the roster after the crew confirms its annual appointments. Use the Role selector on an approved member&apos;s row to assign a post. Reassigning a post moves it from its previous holder; only approved members can hold crew roles. Secretaries can review member applications but cannot change roles.
+            System administrators can assign or remove administrator access and assign crew leadership roles. Approved members can be assigned operational roles.
           </p>
         </section>
 
         <UsersTable actorRole={role} initialUsers={users.map((user) => ({
           id: user.id,
           name: user.name,
+          username: user.username,
           email: user.email,
           registrationNumber: user.registrationNumber,
           yearOfStudy: user.yearOfStudy,
@@ -58,6 +59,8 @@ export default async function UsersPage() {
           course: user.course,
           role: user.role?.name || null,
           membershipStatus: user.membershipStatus,
+          membershipFeeStatus: user.membershipFeeStatus,
+          paidAt: user.paidAt?.toISOString() || null,
           registrationFeePaid: user.registrationFeePaid,
           registrationFeeYear: user.registrationFeeYear,
           registrationFeeAmount: user.registrationFeeAmount

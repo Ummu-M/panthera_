@@ -23,6 +23,10 @@ function configureWebPush() {
   webpush.setVapidDetails(subject, publicKey, privateKey)
 }
 
+export function assertPushConfiguration() {
+  configureWebPush()
+}
+
 export function isValidPushEndpoint(value: unknown): value is string {
   if (typeof value !== 'string' || value.length > 2048) return false
   try {
@@ -59,15 +63,15 @@ export async function sendPushToSubscription(subscription: StoredPushSubscriptio
   if (!sent) throw new Error('Push delivery failed.')
 }
 
-export async function sendPushBroadcast(payload: PushPayload) {
+export async function sendPushBroadcast(payload: PushPayload, subscriptions?: StoredPushSubscription[]) {
   configureWebPush()
-  const subscriptions = await prisma.pushSubscription.findMany()
-  const results = await Promise.all(subscriptions.map((subscription) => sendToSubscription(subscription, payload)))
+  const targets = subscriptions || await prisma.pushSubscription.findMany()
+  const results = await Promise.all(targets.map((subscription) => sendToSubscription(subscription, payload)))
 
   return {
     sent: results.filter(Boolean).length,
     failed: results.filter((result) => !result).length,
-    total: subscriptions.length
+    total: targets.length
   }
 }
 

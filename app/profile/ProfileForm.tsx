@@ -5,24 +5,9 @@ import { useRouter } from 'next/navigation'
 import { signOut } from 'next-auth/react'
 import { LogOut } from 'lucide-react'
 import { theme } from '@/lib/theme'
+import { KU_SCHOOLS } from '@/lib/ku-schools'
 
 const C = theme
-
-const KU_SCHOOLS = [
-  'School of Agriculture and Enterprise Development',
-  'School of Business, Economics and Tourism',
-  'School of Creative Arts, Film and Media Studies',
-  'School of Education',
-  'School of Engineering',
-  'School of Health Sciences',
-  'School of Hospitality and Tourism',
-  'School of Humanities and Social Sciences',
-  'School of Law',
-  'School of Nursing',
-  'School of Pure and Applied Sciences',
-  'School of Public Health',
-  'School of Security, Diplomacy and International Affairs'
-]
 
 const inputStyle = {
   width: '100%',
@@ -47,7 +32,7 @@ type ProfileData = {
   membershipStatus?: string | null
 }
 
-export default function ProfileForm({ profile }: { profile: ProfileData }) {
+export default function ProfileForm({ profile, readOnly = false }: { profile: ProfileData; readOnly?: boolean }) {
   const router = useRouter()
   const [form, setForm] = useState({
     name: profile.name || '',
@@ -90,6 +75,35 @@ export default function ProfileForm({ profile }: { profile: ProfileData }) {
   }
 
   const isComplete = String(profile.membershipStatus || '').toLowerCase() === 'pending' || String(profile.membershipStatus || '').toLowerCase() === 'approved'
+
+  if (readOnly) {
+    const details = [
+      ['Full name', profile.name],
+      ['Email', profile.email],
+      ['KU registration / student number', profile.registrationNumber],
+      ['Phone number', profile.phone],
+      ['School', profile.school],
+      ['Course / programme', profile.course],
+      ['Year of study', profile.yearOfStudy ? String(profile.yearOfStudy) : null]
+    ]
+    return (
+      <section className="profile-panel" style={{ background: '#ffffff', border: `1px solid ${C.border}`, borderRadius: 16, padding: 28, marginTop: 24, boxShadow: '0 14px 36px rgba(18,36,53,0.08)' }}>
+        <h2 style={{ margin: '0 0 8px', color: C.text, fontSize: 21, fontFamily: 'var(--font-display)', fontWeight: 500 }}>Profile details</h2>
+        <div style={{ display: 'grid', gap: 14, marginTop: 20 }}>
+          {details.map(([label, value]) => (
+            <div key={label}>
+              <div style={{ color: C.muted, fontSize: 11, textTransform: 'uppercase', letterSpacing: '.08em' }}>{label}</div>
+              <div style={{ marginTop: 4, fontSize: 14 }}>{value || 'Not provided'}</div>
+            </div>
+          ))}
+        </div>
+        <button type="button" className="profile-signout" onClick={() => signOut({ callbackUrl: '/' })}>
+          <LogOut size={17} aria-hidden="true" />
+          Sign out
+        </button>
+      </section>
+    )
+  }
 
   return (
     <section className="profile-panel" style={{ background: '#ffffff', border: `1px solid ${C.border}`, borderRadius: 16, padding: 28, marginTop: 24, boxShadow: '0 14px 36px rgba(18,36,53,0.08)' }}>

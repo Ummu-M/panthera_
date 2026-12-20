@@ -8,6 +8,7 @@ import { MAX_REPORT_FILE_SIZE_BYTES } from '@/lib/security'
 import PushNotificationSettings from '@/app/components/PushNotificationSettings'
 import { badgeProgressLabel, isBadgeProgressStatus, resolveBadgeProgressStatus, type BadgeProgressStatus } from '@/lib/badge-progress'
 import { useCrewAlert } from '@/app/components/CrewAlertProvider'
+import { hasPermission } from '@/lib/permissions'
 
 const C = theme
 
@@ -94,10 +95,12 @@ function EventCard({ event }: { event: CrewEvent }) {
 
 function BadgeProgressCard({
   badge,
-  onOpenBadges
+  onOpenBadges,
+  canUpdate
 }: {
   badge: any
   onOpenBadges: () => void
+  canUpdate: boolean
 }) {
   const status = resolveBadgeProgressStatus(badge.progressStatus, badge.status)
   const progress = status === 'COMPLETED' ? 100 : status === 'IN_PROGRESS' ? 50 : 0
@@ -109,7 +112,7 @@ function BadgeProgressCard({
           <h3>{badge.badgeName}</h3>
           <span>{badgeProgressLabel(status)}</span>
         </div>
-        <button type="button" className="member-progress-edit" onClick={onOpenBadges}>Update</button>
+        {canUpdate ? <button type="button" className="member-progress-edit" onClick={onOpenBadges}>Update</button> : null}
       </div>
       <div className="member-progress-track" role="progressbar" aria-label={`${badge.badgeName} progress`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}>
         <span style={{ width: `${progress}%` }} />
@@ -166,6 +169,8 @@ function BadgeRow({ icon: Icon, name, status, required }: { icon: any; name: str
 export default function DashboardPage() {
   const { data: session } = useSession()
   const { showAlert } = useCrewAlert()
+  const userRole = (session as any)?.user?.role || 'MEMBER'
+  const canViewOwnBadges = !!session && (hasPermission(userRole, 'badges.readOwn') || hasPermission(userRole, 'badges.readAll'))
   const [tab, setTab] = useState('home')
   const [badges, setBadges] = useState<any[]>([])
   const [badgesLoading, setBadgesLoading] = useState(true)
@@ -176,12 +181,14 @@ export default function DashboardPage() {
   useEffect(() => {
     const readTabFromUrl = () => {
       const requestedTab = new URLSearchParams(window.location.search).get('tab')
-      setTab(['home', 'events', 'badges', 'profile'].includes(requestedTab || '') ? requestedTab || 'home' : 'home')
+      const allowedTabs = canViewOwnBadges ? ['home', 'events', 'badges', 'profile'] : ['home', 'events', 'profile']
+      setTab(allowedTabs.includes(requestedTab || '') ? requestedTab || 'home' : 'home')
     }
     const selectTabFromNavigation = (event: Event) => {
       if (!(event instanceof CustomEvent) || typeof event.detail !== 'string') return
       const requestedTab: string = event.detail
-      if (['home', 'events', 'badges', 'profile'].includes(requestedTab)) setTab(requestedTab)
+      if ((canViewOwnBadges && ['home', 'events', 'badges', 'profile'].includes(requestedTab))
+        || (!canViewOwnBadges && ['home', 'events', 'profile'].includes(requestedTab))) setTab(requestedTab)
     }
     readTabFromUrl()
     window.addEventListener('popstate', readTabFromUrl)
@@ -190,7 +197,7 @@ export default function DashboardPage() {
       window.removeEventListener('popstate', readTabFromUrl)
       window.removeEventListener('panthera-member-tab-change', selectTabFromNavigation)
     }
-  }, [])
+  }, [canViewOwnBadges])
 
   const changeTab = (nextTab: string) => {
     setTab(nextTab)
@@ -201,6 +208,11 @@ export default function DashboardPage() {
   }
 
   useEffect(() => {
+    if (!canViewOwnBadges) {
+      setBadgesLoading(false)
+      return
+    }
+
     const loadBadges = async () => {
       try {
         const response = await fetch('/api/badges')
@@ -215,7 +227,7 @@ export default function DashboardPage() {
     }
 
     void loadBadges()
-  }, [showAlert])
+  }, [canViewOwnBadges, showAlert])
 
   useEffect(() => {
     let active = true
@@ -285,7 +297,11 @@ export default function DashboardPage() {
       ? resolveBadgeProgressStatus(badge.progressStatus, badge.status)
       : 'NOT_STARTED'
     const busy = savingBadge === name
-    return (
+    return !canUpdateOwnBadges ? (
+        <div className="badge-progress-controls" aria-label="Read-only badge progress">
+          <span>{badge?.reportName || 'Progress is view-only for this role.'}</span>
+        </div>
+      ) : (
       <div className="badge-progress-controls">
         <label className="badge-progress-select">
           <span>Progress</span>
@@ -345,7 +361,9 @@ export default function DashboardPage() {
 
   const userName = (session as any)?.user?.name || 'Rover'
   const firstName = userName.trim().split(/\s+/)[0] || 'Rover'
-  const userRole = (session as any)?.user?.role || 'MEMBER'
+  const canUpdateOwnBadges = hasPermission(userRole, 'badges.updateOwn')
+  const canUpdateOwnProfile = hasPermission(userRole, 'profile.updateOwn')
+  const canManagePushSettings = hasPermission(userRole, 'push.manageOwn')
   const membershipStatus = (session as any)?.user?.membershipStatus
   const isPendingMember = userRole === 'PENDING' || membershipStatus === 'pending'
   const completedBadges = badges.filter((badge) => resolveBadgeProgressStatus(badge.progressStatus, badge.status) === 'COMPLETED')
@@ -369,7 +387,7 @@ export default function DashboardPage() {
           {[
             { id: 'home', icon: Home, label: 'Overview' },
             { id: 'events', icon: Calendar, label: 'Events' },
-            { id: 'badges', icon: Star, label: 'Badges' },
+            ...(canViewOwnBadges ? [{ id: 'badges', icon: Star, label: 'Badges' }] : []),
             { id: 'profile', icon: User, label: 'Profile' }
           ].map(({ id, icon: IconComp, label }) => (
             <button
@@ -406,7 +424,7 @@ export default function DashboardPage() {
               )}
             </section>
 
-            <section className="member-stats-grid" aria-label="Crew activity summary">
+            <section className="member-stats-grid" aria-label="Crew activity summary" style={{ gridTemplateColumns: canViewOwnBadges ? undefined : '1fr' }}>
               <StatCard
                 icon={CalendarDays}
                 label="Upcoming events"
@@ -414,31 +432,31 @@ export default function DashboardPage() {
                 caption={eventsLoading ? 'Finding your next crew activity' : upcomingEvents.length ? 'A chance to learn and serve together' : 'No events scheduled yet'}
                 action={!eventsLoading && upcomingEvents.length === 0 ? { label: 'Explore events', onClick: () => changeTab('events') } : undefined}
               />
-              <StatCard
+              {canViewOwnBadges ? <StatCard
                 icon={BadgeCheck}
                 label="Badges completed"
                 value={badgesLoading ? '—' : completedBadges.length}
                 caption={badgesLoading ? 'Loading your progress' : completedBadges.length ? 'Great work, keep going' : recordedBadges.length ? 'Your first completion is ahead' : 'No badges yet'}
                 action={!badgesLoading && recordedBadges.length === 0 ? { label: 'Start your first badge', onClick: () => changeTab('badges') } : undefined}
-              />
-              <StatCard
+              /> : null}
+              {canViewOwnBadges ? <StatCard
                 icon={Clock3}
                 label="Badges in progress"
                 value={badgesLoading ? '—' : inProgressBadges.length}
                 caption={badgesLoading ? 'Loading your progress' : inProgressBadges.length ? 'One step at a time' : 'Your next milestone is waiting'}
                 action={!badgesLoading && inProgressBadges.length === 0 ? { label: 'Browse badges', onClick: () => changeTab('badges') } : undefined}
-              />
+              /> : null}
             </section>
 
             <div className="member-overview-grid">
-              <section className="member-dashboard-panel">
+              {canViewOwnBadges ? <section className="member-dashboard-panel">
                 <SectionHeading title="Badge progress" action="All badges" onAction={() => changeTab('badges')} />
                 {badgesLoading ? (
                   <div className="member-dashboard-skeleton" aria-label="Loading badge progress"><span /><span /></div>
                 ) : inProgressBadges.length ? (
                   <div className="member-progress-list">
                     {inProgressBadges.slice(0, 4).map((badge) => (
-                      <BadgeProgressCard key={badge.id} badge={badge} onOpenBadges={() => changeTab('badges')} />
+                      <BadgeProgressCard key={badge.id} badge={badge} onOpenBadges={() => changeTab('badges')} canUpdate={canUpdateOwnBadges} />
                     ))}
                   </div>
                 ) : recordedBadges.length === badges.length && completedBadges.length > 0 ? (
@@ -454,7 +472,7 @@ export default function DashboardPage() {
                     <button type="button" onClick={() => changeTab('badges')}>{badges.length ? 'Browse badges' : 'Start your first badge'}</button>
                   </div>
                 )}
-              </section>
+              </section> : null}
 
               <section className="member-dashboard-panel">
                 <SectionHeading title="Upcoming events" action="See all" onAction={() => changeTab('events')} />
@@ -476,14 +494,14 @@ export default function DashboardPage() {
                 <SectionHeading title="Quick actions" />
                 <button type="button" className="member-quick-action" onClick={() => window.location.assign('/profile')}>
                   <span className="member-quick-action-icon"><User size={19} aria-hidden="true" /></span>
-                  <span><strong>Update profile</strong><small>Keep your crew details current</small></span>
+                  <span><strong>{canUpdateOwnProfile ? 'Update profile' : 'View profile'}</strong><small>{canUpdateOwnProfile ? 'Keep your crew details current' : 'Your profile is read-only for this role'}</small></span>
                   <ArrowRight size={17} aria-hidden="true" />
                 </button>
-                <button type="button" className="member-quick-action" onClick={() => changeTab('badges')}>
+                {canViewOwnBadges ? <button type="button" className="member-quick-action" onClick={() => changeTab('badges')}>
                   <span className="member-quick-action-icon"><BadgeCheck size={19} aria-hidden="true" /></span>
-                  <span><strong>Continue badge progress</strong><small>Update a badge or attach evidence</small></span>
+                  <span><strong>{canUpdateOwnBadges ? 'Continue badge progress' : 'View badge progress'}</strong><small>{canUpdateOwnBadges ? 'Update a badge or attach evidence' : 'Badge progress is read-only for this role'}</small></span>
                   <ArrowRight size={17} aria-hidden="true" />
-                </button>
+                </button> : null}
               </section>
             </div>
           </div>
@@ -492,13 +510,20 @@ export default function DashboardPage() {
         {tab === 'events' && (
           <section className="member-dashboard-panel">
             <SectionHeading title="Upcoming events" />
-            {eventsLoading ? <div className="member-dashboard-skeleton" aria-label="Loading upcoming events"><span /><span /></div> : visibleEvents.length ? (
+            {eventsLoading ? (
+              <div className="member-dashboard-skeleton" aria-label="Loading upcoming events"><span /><span /></div>
+            ) : visibleEvents.length ? (
               <div className="member-event-list">{visibleEvents.map((event) => <EventCard key={event.id} event={event} />)}</div>
-            ) : <div className="member-dashboard-empty"><span className="member-empty-icon"><CalendarDays size={20} aria-hidden="true" /></span><div><strong>No events on the calendar</strong><p>Check back soon for the next crew gathering.</p></div></div>}
+            ) : (
+              <div className="member-dashboard-empty">
+                <span className="member-empty-icon"><CalendarDays size={20} aria-hidden="true" /></span>
+                <div><strong>No events on the calendar</strong><p>Check back soon for the next crew gathering.</p></div>
+              </div>
+            )}
           </section>
         )}
 
-        {tab === 'badges' && (
+        {tab === 'badges' && canViewOwnBadges && (
           <div className="responsive-split-even" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 40 }}>
             <div>
               <div style={{ fontSize: 11, letterSpacing: '0.12em', textTransform: 'uppercase', color: C.muted, marginBottom: 2 }}>Compulsory</div>
@@ -524,7 +549,7 @@ export default function DashboardPage() {
             <Row icon={User} label="Email" value={(session as any)?.user?.email || '—'} />
             {isPendingMember && <Row icon={User} label="Status" value="Pending verification" />}
             <Row icon={Calendar} label="Joined" value="Recently" />
-            <PushNotificationSettings />
+            {canManagePushSettings ? <PushNotificationSettings /> : null}
             <button type="button" className="member-profile-signout" onClick={() => signOut({ callbackUrl: '/' })}>
               <LogOut size={17} aria-hidden="true" />
               Sign out

@@ -7,7 +7,7 @@ const C = theme
 
 type Photo = { id: string; url: string; caption: string | null }
 
-export default function GalleryPanel({ initialPhotos }: { initialPhotos: Photo[] }) {
+export default function GalleryPanel({ initialPhotos, canManage }: { initialPhotos: Photo[]; canManage: boolean }) {
   const [photos, setPhotos] = useState(initialPhotos)
   const [caption, setCaption] = useState('')
   const [preview, setPreview] = useState('')
@@ -52,7 +52,7 @@ export default function GalleryPanel({ initialPhotos }: { initialPhotos: Photo[]
   }
 
   return <>
-    <section style={{ background: '#fff', border: `1px solid ${C.border}`, borderRadius: 12, padding: 20, marginTop: 24 }}>
+    {canManage ? <section style={{ background: '#fff', border: `1px solid ${C.border}`, borderRadius: 12, padding: 20, marginTop: 24 }}>
       <h2 style={{ margin: '0 0 14px', color: C.text, fontSize: 19, fontFamily: 'var(--font-display)', fontWeight: 500 }}>Add gallery image</h2>
       <div style={{ display: 'grid', gap: 10, maxWidth: 560 }}>
         <input type="file" accept="image/*" onChange={chooseImage} />
@@ -60,9 +60,9 @@ export default function GalleryPanel({ initialPhotos }: { initialPhotos: Photo[]
         <button type="button" onClick={addPhoto} disabled={saving} style={{ width: 'fit-content', border: 'none', borderRadius: 8, padding: '11px 16px', background: saving ? C.muted : C.gold500, color: '#fff', fontWeight: 700 }}>{saving ? 'Uploading...' : 'Add image'}</button>
         {message ? <div style={{ color: C.gold600, fontSize: 13 }}>{message}</div> : null}
       </div>
-    </section>
+    </section> : null}
     <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 14, marginTop: 20 }}>
-      {photos.map((photo) => <div key={photo.id} style={{ background: '#fff', border: `1px solid ${C.border}`, borderRadius: 10, overflow: 'hidden' }}><img src={photo.url} alt={photo.caption || 'Gallery image'} style={{ width: '100%', aspectRatio: '4 / 3', objectFit: 'cover' }} /><div style={{ padding: 12 }}><div style={{ color: C.text, fontSize: 13 }}>{photo.caption || 'No caption'}</div><button type="button" onClick={() => editCaption(photo)} style={{ marginTop: 10, border: 'none', background: 'transparent', color: C.gold600, padding: 0, cursor: 'pointer' }}>Edit caption</button><button type="button" onClick={() => removePhoto(photo.id)} style={{ marginTop: 10, marginLeft: 12, border: 'none', background: 'transparent', color: '#9b2c2c', padding: 0, cursor: 'pointer' }}>Remove</button></div></div>)}
+      {photos.map((photo) => <div key={photo.id} style={{ background: '#fff', border: `1px solid ${C.border}`, borderRadius: 10, overflow: 'hidden' }}><img src={photo.url} alt={photo.caption || 'Gallery image'} style={{ width: '100%', aspectRatio: '4 / 3', objectFit: 'cover' }} /><div style={{ padding: 12 }}><div style={{ color: C.text, fontSize: 13 }}>{photo.caption || 'No caption'}</div>{canManage ? <><button type="button" onClick={() => editCaption(photo)} style={{ marginTop: 10, border: 'none', background: 'transparent', color: C.gold600, padding: 0, cursor: 'pointer' }}>Edit caption</button><button type="button" onClick={() => removePhoto(photo.id)} style={{ marginTop: 10, marginLeft: 12, border: 'none', background: 'transparent', color: '#9b2c2c', padding: 0, cursor: 'pointer' }}>Remove</button></> : null}</div></div>)}
     </section>
   </>
 }

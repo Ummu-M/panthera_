@@ -4,9 +4,9 @@ import { useState, useRef, useEffect } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useSession, signOut } from 'next-auth/react'
-import { Home, LayoutDashboard, User, LogOut, Users, WalletCards, Package, Images, BadgeCheck, CalendarDays, Menu, X } from 'lucide-react'
+import { Home, LayoutDashboard, User, LogOut, Users, WalletCards, Package, Images, BadgeCheck, CalendarDays, Menu, X, Bell, ChevronDown } from 'lucide-react'
 import { theme } from '@/lib/theme'
-import { MEMBER_DIRECTORY_ROLES } from '@/lib/leadership'
+import { hasPermission } from '@/lib/permissions'
 
 const C = theme
 
@@ -27,15 +27,19 @@ export default function SiteNav() {
   const pathname = usePathname()
   const { data: session } = useSession()
   const [menuOpen, setMenuOpen] = useState(false)
+  const [moreOpen, setMoreOpen] = useState(false)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [memberNavTab, setMemberNavTab] = useState('home')
+  const [unreadCount, setUnreadCount] = useState(0)
   const menuRef = useRef<HTMLDivElement>(null)
+  const moreRef = useRef<HTMLDivElement>(null)
   const mobileToggleRef = useRef<HTMLButtonElement>(null)
   const mobileDrawerRef = useRef<HTMLElement>(null)
 
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false)
+      if (moreRef.current && !moreRef.current.contains(e.target as Node)) setMoreOpen(false)
     }
     document.addEventListener('mousedown', onClick)
     return () => document.removeEventListener('mousedown', onClick)
@@ -75,7 +79,42 @@ export default function SiteNav() {
   useEffect(() => {
     setMobileMenuOpen(false)
     setMenuOpen(false)
+    setMoreOpen(false)
   }, [pathname])
+
+  const sessionEmail = (session as any)?.user?.email
+  const mustChangePassword = (session as any)?.user?.mustChangePassword
+  const canLoadNotifications = !!sessionEmail && !mustChangePassword && pathname !== '/change-password'
+  useEffect(() => {
+    if (!canLoadNotifications) {
+      setUnreadCount(0)
+      return
+    }
+
+    let active = true
+    const loadUnreadCount = async () => {
+      try {
+        const response = await fetch('/api/notifications')
+        if (!response.ok) {
+          const data = await response.json()
+          throw new Error(data?.error || `Unable to load unread notifications (HTTP ${response.status}).`)
+        }
+        const data = await response.json()
+        if (active) setUnreadCount(Number(data.unreadCount) || 0)
+      } catch (error) {
+        console.error('notification badge load failed', error)
+      }
+    }
+    const refresh = () => { void loadUnreadCount() }
+    refresh()
+    const interval = window.setInterval(refresh, 60_000)
+    window.addEventListener('panthera-notifications-updated', refresh)
+    return () => {
+      active = false
+      window.clearInterval(interval)
+      window.removeEventListener('panthera-notifications-updated', refresh)
+    }
+  }, [sessionEmail, canLoadNotifications])
 
   useEffect(() => {
     const updateMemberTab = () => {
@@ -92,32 +131,42 @@ export default function SiteNav() {
   }, [pathname])
 
   // No session yet, or on the login/landing page: don't show an app nav.
-  if (!session || pathname === '/' || pathname?.startsWith('/access-denied')) return null
+  if (!session || mustChangePassword || pathname === '/' || pathname === '/change-password' || pathname?.startsWith('/access-denied')) return null
 
   const role = (session as any)?.user?.role || 'MEMBER'
-  const isAdmin = role === 'SYSTEM_ADMIN' || role === 'SECRETARY' || role === 'RSL'
-  const isBadgeReviewer = isAdmin || role === 'RSL'
-  const canViewMemberDirectory = MEMBER_DIRECTORY_ROLES.includes(role)
-
-  const links = [
-    ...(!isAdmin ? [{ href: '/dashboard', label: 'Dashboard', icon: Home }] : []),
-    ...(isAdmin ? [
-      { href: '/admin', label: 'Dashboard', icon: LayoutDashboard },
-      { href: '/admin/treasury', label: 'Treasury', icon: WalletCards },
-      { href: '/admin/inventory', label: 'Inventory', icon: Package },
-      { href: '/admin/gallery', label: 'Gallery', icon: Images },
-      { href: '/admin/badges', label: 'Badges', icon: BadgeCheck }
-    ] : []),
-    ...(canViewMemberDirectory ? [{ href: '/admin/members', label: 'Members', icon: Users }] : []),
-    ...(role === 'TREASURER' ? [{ href: '/admin/treasury', label: 'Treasury', icon: WalletCards }] : []),
-    ...(role === 'QUARTERMASTER' ? [{ href: '/admin/inventory', label: 'Inventory', icon: Package }] : []),
-    ...(isBadgeReviewer && !isAdmin ? [{ href: '/admin/badges', label: 'Badge progress', icon: BadgeCheck }] : []),
-    ...(role === 'OG' ? [{ href: '/', label: 'Events', icon: CalendarDays }] : [])
+  const isAdmin = hasPermission(role, 'members.assignRole')
+  const canViewMemberDirectory = hasPermission(role, 'members.read')
+  const canViewTreasury = hasPermission(role, 'treasury.read')
+  const canViewBadges = hasPermission(role, 'badges.readAll')
+  const canAccessBadges = hasPermission(role, 'badges.readOwn') || canViewBadges
+  const canViewInventory = hasPermission(role, 'inventory.read')
+  const canViewGallery = hasPermission(role, 'gallery.readPublic')
+  const primaryLinks = [
+    isAdmin
+      ? { href: '/admin', label: 'Dashboard', icon: LayoutDashboard }
+      : { href: '/dashboard', label: 'Dashboard', icon: Home },
+    ...(canViewMemberDirectory ? [{
+      href: isAdmin ? '/admin/users' : '/admin/members',
+      label: 'Members',
+      icon: Users
+    }] : []),
+    ...(canViewTreasury ? [{ href: '/admin/treasury', label: 'Treasury', icon: WalletCards }] : [])
   ]
+  const resourceLinks = [
+    ...(canViewInventory ? [{ href: '/admin/inventory', label: 'Inventory', icon: Package }] : []),
+    ...(canViewGallery ? [{ href: '/admin/gallery', label: 'Gallery', icon: Images }] : []),
+    ...(canAccessBadges ? [{
+      href: canViewBadges ? '/admin/badges' : '/dashboard?tab=badges',
+      label: 'Badges',
+      icon: BadgeCheck
+    }] : [])
+  ]
+  const linkIsActive = (href: string) => pathname === href
+    || (href !== '/dashboard' && href !== '/admin' && pathname?.startsWith(`${href}/`))
   const mobileMemberLinks = [
     { href: '/dashboard', tab: 'home', label: 'Home', icon: Home },
     { href: '/dashboard?tab=events', tab: 'events', label: 'Events', icon: CalendarDays },
-    { href: '/dashboard?tab=badges', tab: 'badges', label: 'Badges', icon: BadgeCheck },
+    ...(canAccessBadges ? [{ href: '/dashboard?tab=badges', tab: 'badges', label: 'Badges', icon: BadgeCheck }] : []),
     { href: '/dashboard?tab=profile', tab: 'profile', label: 'Profile', icon: User }
   ]
   const showMemberBottomNav = !isAdmin && (pathname === '/dashboard' || pathname === '/profile')
@@ -149,9 +198,9 @@ export default function SiteNav() {
           <img src="/pantheralogo.png" alt="" />
           <span className="site-nav-brand-name">Panthera Rover Crew</span>
         </div>
-        <div className="site-nav-links" style={{ display: 'flex', gap: 4, overflowX: 'auto', minWidth: 0, scrollbarWidth: 'thin' }}>
-          {links.map(({ href, label, icon: Icon }) => {
-            const active = pathname === href || (href !== '/dashboard' && href !== '/admin' && pathname?.startsWith(`${href}/`))
+        <nav className="site-nav-links" aria-label="Primary navigation" style={{ display: 'flex', alignItems: 'center', gap: 4, overflow: 'visible', minWidth: 0 }}>
+          {primaryLinks.map(({ href, label, icon: Icon }) => {
+            const active = linkIsActive(href)
             return (
               <Link
                 key={href}
@@ -159,7 +208,7 @@ export default function SiteNav() {
                 style={{
                   display: 'flex', alignItems: 'center', gap: 6,
                   fontSize: 12.5, fontWeight: 500, textDecoration: 'none',
-                  padding: '7px 12px', borderRadius: 6,
+                  padding: '7px 12px', borderRadius: 6, whiteSpace: 'nowrap',
                   color: active ? theme.forest950 : C.muted,
                   background: active ? theme.gold500 : 'transparent'
                 }}
@@ -169,8 +218,63 @@ export default function SiteNav() {
               </Link>
             )
           })}
-        </div>
+          {resourceLinks.length ? (
+            <div ref={moreRef} style={{ position: 'relative', flexShrink: 0 }}>
+              <button
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={moreOpen}
+                onClick={() => setMoreOpen((open) => !open)}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 6,
+                  border: 0, borderRadius: 6, padding: '7px 12px',
+                  background: resourceLinks.some(({ href }) => linkIsActive(href)) ? theme.gold500 : 'transparent',
+                  color: resourceLinks.some(({ href }) => linkIsActive(href)) ? theme.forest950 : C.muted,
+                  fontSize: 12.5, fontWeight: 500, cursor: 'pointer', whiteSpace: 'nowrap'
+                }}
+              >
+                Resources <ChevronDown size={14} aria-hidden="true" />
+              </button>
+              {moreOpen ? (
+                <div role="menu" aria-label="Crew resources" style={{ position: 'absolute', top: 'calc(100% + 6px)', left: 0, zIndex: 40, minWidth: 180, padding: 5, border: `1px solid ${C.border}`, borderRadius: 10, background: '#fff', boxShadow: '0 12px 32px rgba(18,36,53,0.16)' }}>
+                  {resourceLinks.map(({ href, label, icon: Icon }) => (
+                    <Link
+                      key={href}
+                      href={href}
+                      role="menuitem"
+                      onClick={() => setMoreOpen(false)}
+                      style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '10px 11px', borderRadius: 7, color: C.text, fontSize: 13, textDecoration: 'none', whiteSpace: 'nowrap' }}
+                    >
+                      <Icon size={15} aria-hidden="true" />{label}
+                    </Link>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </nav>
       </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 9, flexShrink: 0 }}>
+        {role !== 'PENDING' ? (
+          <Link
+            href="/notifications"
+            aria-label={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : 'Notifications'}
+            title="Notifications"
+            style={{
+              position: 'relative', display: 'grid', width: 36, height: 36, placeItems: 'center',
+              border: `1px solid ${C.border}`, borderRadius: '50%', textDecoration: 'none',
+              color: pathname === '/notifications' ? theme.forest950 : C.muted,
+              background: pathname === '/notifications' ? theme.gold500 : '#fff'
+            }}
+          >
+            <Bell size={17} aria-hidden="true" />
+            {unreadCount > 0 ? (
+              <span aria-hidden="true" style={{ position: 'absolute', top: -4, right: -5, minWidth: 16, height: 16, padding: '0 3px', borderRadius: 999, background: C.danger, color: '#fff', fontSize: 9, lineHeight: '16px', textAlign: 'center', fontWeight: 700 }}>
+                {unreadCount > 99 ? '99+' : unreadCount}
+              </span>
+            ) : null}
+          </Link>
+        ) : null}
       <div ref={menuRef} className="site-nav-account">
         <button
           type="button"
@@ -228,6 +332,7 @@ export default function SiteNav() {
         )}
       </div>
       </div>
+      </div>
       {mobileMenuOpen && <>
         <button
           type="button"
@@ -245,8 +350,8 @@ export default function SiteNav() {
           </div>
           <div className="site-nav-drawer-section-label">Workspace</div>
           <nav className="site-nav-drawer-links">
-            {links.map(({ href, label, icon: Icon }) => {
-              const active = pathname === href || (href !== '/dashboard' && href !== '/admin' && pathname?.startsWith(`${href}/`))
+            {primaryLinks.map(({ href, label, icon: Icon }) => {
+              const active = linkIsActive(href)
               return (
                 <Link
                   key={href}
@@ -261,6 +366,28 @@ export default function SiteNav() {
               )
             })}
           </nav>
+          {resourceLinks.length ? (
+            <>
+              <div className="site-nav-drawer-section-label">Crew resources</div>
+              <nav className="site-nav-drawer-links" aria-label="Crew resources">
+                {resourceLinks.map(({ href, label, icon: Icon }) => {
+                  const active = linkIsActive(href)
+                  return (
+                    <Link
+                      key={href}
+                      href={href}
+                      aria-current={active ? 'page' : undefined}
+                      onClick={() => setMobileMenuOpen(false)}
+                      className={active ? 'site-nav-drawer-link active' : 'site-nav-drawer-link'}
+                    >
+                      <Icon size={19} aria-hidden="true" />
+                      {label}
+                    </Link>
+                  )
+                })}
+              </nav>
+            </>
+          ) : null}
           <div className="site-nav-drawer-account">
             <span className="site-nav-drawer-section-label">Account</span>
             <div className="site-nav-drawer-user">

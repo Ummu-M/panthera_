@@ -1,14 +1,15 @@
 import { PrismaClient } from '@prisma/client'
-import bcrypt from 'bcrypt'
 
 const prisma = new PrismaClient()
 
 async function main() {
   const roles = [
+    { name: 'ADMIN', label: 'System Administrator' },
     { name: 'SYSTEM_ADMIN', label: 'System Administrator' },
     { name: 'MEMBER', label: 'Member' },
     { name: 'SECRETARY', label: 'Secretary' },
     { name: 'RSL', label: 'Rover Scout Leader' },
+    { name: 'PATRON', label: 'Patron' },
     { name: 'OG', label: 'Organizing Secretary' },
     { name: 'TREASURER', label: 'Treasurer' },
     { name: 'QUARTERMASTER', label: 'Quartermaster' },
@@ -25,14 +26,19 @@ async function main() {
     })
   }
 
-  // Create a hidden system admin user (use env var for email)
-  const adminEmail = process.env.ADMIN_EMAIL || 'admin@example.com'
-  const admin = await prisma.user.upsert({
+  const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase()
+  if (!adminEmail) throw new Error('Set ADMIN_EMAIL to the email address that should be a system administrator.')
+
+  await prisma.user.upsert({
     where: { email: adminEmail },
-    update: {},
+    update: {
+      membershipStatus: 'approved',
+      role: { connect: { name: 'SYSTEM_ADMIN' } }
+    },
     create: {
       email: adminEmail,
       name: 'System Admin',
+      membershipStatus: 'approved',
       role: { connect: { name: 'SYSTEM_ADMIN' } }
     }
   })

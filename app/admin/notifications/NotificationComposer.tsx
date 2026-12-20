@@ -7,7 +7,7 @@ import { useCrewAlert } from '@/app/components/CrewAlertProvider'
 
 const C = theme
 
-export default function NotificationComposer() {
+export default function NotificationComposer({ onSent }: { onSent?: () => void }) {
   const { showAlert } = useCrewAlert()
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
@@ -24,12 +24,13 @@ export default function NotificationComposer() {
         body: JSON.stringify({ title, body, url })
       })
       const data = await response.json()
-      if (!response.ok) throw new Error('Send failed.')
+      if (!response.ok) throw new Error(data?.error || 'Send failed.')
       showAlert(`Sent to ${data.sent} device${data.sent === 1 ? '' : 's'}${data.failed ? `; ${data.failed} failed` : ''}.`, 'success')
       setTitle('')
       setBody('')
-    } catch {
-      showAlert("Couldn't send notifications. Try again.", 'error')
+      onSent?.()
+    } catch (error) {
+      showAlert(error instanceof Error ? error.message : "Couldn't send notifications. Try again.", 'error')
     } finally {
       setBusy(false)
     }

@@ -5,6 +5,7 @@ import { theme } from '@/lib/theme'
 import TreasuryPanel from './TreasuryPanel'
 import { getTreasuryEntries, normalizeTreasuryQuery } from '@/lib/treasury-list'
 import { PageHeader } from '@/app/components/admin/AdminUI'
+import { hasPermission } from '@/lib/permissions'
 
 const C = theme
 
@@ -16,7 +17,7 @@ export default async function TreasuryPage({ searchParams }: TreasuryPageProps) 
   const session = await getServerSession(authOptions as any)
   const role = (session as any)?.user?.role
 
-  if (role !== 'SYSTEM_ADMIN' && role !== 'SECRETARY' && role !== 'TREASURER' && role !== 'RSL') {
+  if (!hasPermission(role, 'treasury.read')) {
     return <main style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', background: C.forest950, color: C.text }}>Access denied</main>
   }
 
@@ -45,6 +46,7 @@ export default async function TreasuryPage({ searchParams }: TreasuryPageProps) 
           expenses={expenses}
           page={result.page}
           pageSize={result.pageSize}
+          canManage={hasPermission(role, 'treasury.create')}
         />
       </div>
     </main>

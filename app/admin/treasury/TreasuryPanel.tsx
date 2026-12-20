@@ -31,9 +31,10 @@ type TreasuryPanelProps = {
   expenses: number
   page: number
   pageSize: number
+  canManage: boolean
 }
 
-export default function TreasuryPanel({ initialPayments, initialTotal, entryCount, income, expenses, page, pageSize }: TreasuryPanelProps) {
+export default function TreasuryPanel({ initialPayments, initialTotal, entryCount, income, expenses, page, pageSize, canManage }: TreasuryPanelProps) {
   const router = useRouter()
   const pathname = usePathname() || '/admin/treasury'
   const searchParams = useSearchParams()
@@ -166,7 +167,7 @@ export default function TreasuryPanel({ initialPayments, initialTotal, entryCoun
         <StatCard label="Recorded entries" value={entryCount} />
       </section>
 
-      <section style={{ background: '#ffffff', border: `1px solid ${C.border}`, borderRadius: 12, padding: 20, marginTop: 20 }}>
+      {canManage ? <section style={{ background: '#ffffff', border: `1px solid ${C.border}`, borderRadius: 12, padding: 20, marginTop: 20 }}>
         <h2 style={{ margin: '0 0 16px', color: C.text, fontSize: 19, fontFamily: 'var(--font-display)', fontWeight: 500 }}>{editingId ? 'Edit treasury entry' : 'Record treasury entry'}</h2>
         <form className="treasury-entry-form" onSubmit={submit}>
           <label className="treasury-field">
@@ -192,7 +193,7 @@ export default function TreasuryPanel({ initialPayments, initialTotal, entryCoun
             {editingId ? <button type="button" onClick={() => { setEditingId(null); setForm({ amount: '', type: 'income', purpose: '' }) }}>Cancel</button> : null}
           </div>
         </form>
-      </section>
+      </section> : null}
 
       <section style={{ background: '#ffffff', border: `1px solid ${C.border}`, borderRadius: 12, overflow: 'hidden', marginTop: 20 }}>
         <div className="admin-toolbar treasury-filter-toolbar" style={{ alignItems: 'end', borderBottom: `1px solid ${C.border}`, display: 'flex', flexWrap: 'wrap', gap: 12, padding: 16 }}>
@@ -253,7 +254,7 @@ export default function TreasuryPanel({ initialPayments, initialTotal, entryCoun
             )}
           >
             {entryCount === 0 && !query && type === 'all' && status === 'all' && !from && !to
-              ? 'Add the first entry using the form above.'
+              ? canManage ? 'Add the first entry using the form above.' : 'No treasury entries have been recorded yet.'
               : 'No entries match those filters. Clear filters to see the full ledger.'}
           </EmptyState>
         ) : (
@@ -277,7 +278,7 @@ export default function TreasuryPanel({ initialPayments, initialTotal, entryCoun
                 { key: 'purpose', label: 'Purpose', sortable: true, render: (payment) => payment.purpose || '—' },
                 { key: 'recordedBy', label: 'Recorded by', render: (payment) => payment.recordedBy || payment.userId },
                 { key: 'createdAt', label: 'Date', sortable: true, render: (payment) => formatCrewDate(payment.createdAt) },
-                {
+                ...(canManage ? [{
                   key: 'actions',
                   label: 'Actions',
                   render: (payment) => (
@@ -286,7 +287,7 @@ export default function TreasuryPanel({ initialPayments, initialTotal, entryCoun
                       <button type="button" disabled={removingId === payment.id} onClick={() => removePayment(payment.id)} style={{ background: 'transparent', border: 0, color: C.danger, cursor: removingId === payment.id ? 'wait' : 'pointer', marginLeft: 10, padding: '6px 4px' }}>{removingId === payment.id ? 'Removing…' : 'Remove'}</button>
                     </>
                   )
-                }
+                } satisfies AdminColumn<Payment>] : [])
               ] satisfies AdminColumn<Payment>[]}
             />
             <div className="admin-table-mobile responsive-card-list">
@@ -301,10 +302,10 @@ export default function TreasuryPanel({ initialPayments, initialTotal, entryCoun
                     <div><span className="responsive-card-label">Recorded by</span><span className="responsive-card-value">{payment.recordedBy || payment.userId}</span></div>
                     <div><span className="responsive-card-label">Date</span><span className="responsive-card-value">{formatCrewDate(payment.createdAt)}</span></div>
                   </div>
-                  <div className="responsive-card-actions">
+                  {canManage ? <div className="responsive-card-actions">
                     <button type="button" onClick={() => editPayment(payment)} style={{ background: '#fff', border: `1px solid ${C.border}`, borderRadius: 7, color: C.gold600 }}>Edit</button>
                     <button type="button" disabled={removingId === payment.id} onClick={() => removePayment(payment.id)} style={{ background: '#fff', border: `1px solid ${C.border}`, borderRadius: 7, color: C.danger }}>{removingId === payment.id ? 'Removing…' : 'Remove'}</button>
-                  </div>
+                  </div> : null}
                 </article>
               ))}
             </div>

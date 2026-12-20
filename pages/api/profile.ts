@@ -4,22 +4,26 @@ import { authOptions } from '@/app/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { isSameOriginRequest } from '@/lib/security'
 import { createRegistrationIdentityKey, getMissingRequiredRegistrationFields, isSameRegistrant } from '@/lib/registration-identity'
+import { permissionError } from '@/lib/permissions'
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   const session = await getServerSession(req, res, authOptions as any)
   const email = (session as any)?.user?.email
-  if (!email) return res.status(401).json({ error: 'Unauthorized' })
+  const role = (session as any)?.user?.role
 
   if (req.method === 'GET') {
+    const denial = permissionError(role, 'profile.readOwn')
+    if (denial) return res.status(denial.status).json({ error: denial.message })
+    if (!email) return res.status(401).json({ error: 'Unauthorized' })
     const user = await prisma.user.findUnique({ where: { email } })
     return res.status(200).json({ user })
   }
 
   if (req.method === 'PUT' || req.method === 'PATCH') {
+    const denial = permissionError(role, 'profile.updateOwn')
+    if (denial) return res.status(denial.status).json({ error: denial.message })
+    if (!email) return res.status(401).json({ error: 'Unauthorized' })
     if (!isSameOriginRequest(req.headers.origin, req.headers.host)) return res.status(403).json({ error: 'Cross-origin request blocked' })
-    if ((session as any)?.user?.role === 'SYSTEM_ADMIN') {
-      return res.status(403).json({ error: 'System administrator accounts do not use student profiles.' })
-    }
 
     const { name, registrationNumber, phone, school, course, yearOfStudy } = req.body || {}
     const missingRequired = getMissingRequiredRegistrationFields({
@@ -58,7 +62,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
             { registrationNumber: { equals: normalizedRegistrationNumber, mode: 'insensitive' } },
             { name: { equals: normalizedName, mode: 'insensitive' } }
           ],
-          role: { isNot: { name: 'SYSTEM_ADMIN' } }
+          role: { isNot: { name: { in: ['ADMIN', 'SYSTEM_ADMIN'] } } }
         },
         select: { id: true, name: true, phone: true, registrationNumber: true }
       })
@@ -93,6 +97,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       }
       return res.status(500).json({ error: 'Unable to update profile' })
     }
+  }
+
+  if (req.method === 'POST' || req.method === 'DELETE') {
+    const denial = permissionError(role, 'profile.updateOwn')
+    if (denial) return res.status(denial.status).json({ error: denial.message })
   }
 
   return res.status(405).json({ error: 'Method not allowed' })

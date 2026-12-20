@@ -4,8 +4,7 @@ import { authOptions } from '@/app/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { isSameOriginRequest, isSafeReportDataUrl } from '@/lib/security'
 import { isBadgeProgressStatus, resolveBadgeProgressStatus } from '@/lib/badge-progress'
-
-const PROGRESS_VIEW_ROLES = ['SYSTEM_ADMIN', 'SECRETARY', 'RSL']
+import { permissionError } from '@/lib/permissions'
 
 export const config = {
   api: {
@@ -19,15 +18,23 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const role = (session as any)?.user?.role
   if (!email) return res.status(401).json({ error: 'Unauthorized' })
 
+  if (req.method === 'PUT' || req.method === 'PATCH' || req.method === 'DELETE') {
+    const denial = permissionError(role, 'badges.updateAll')
+    if (denial) return res.status(denial.status).json({ error: denial.message })
+  }
+
   try {
     if (req.method === 'GET') {
-      if (PROGRESS_VIEW_ROLES.includes(role)) {
+      const allPermissionError = permissionError(role, 'badges.readAll')
+      if (!allPermissionError) {
         const completions = await prisma.badgeCompletion.findMany({ orderBy: { completedAt: 'desc' } })
         return res.status(200).json(completions.map((completion) => ({
           ...completion,
           progressStatus: resolveBadgeProgressStatus(completion.progressStatus, completion.status)
         })))
       }
+      const ownPermissionError = permissionError(role, 'badges.readOwn')
+      if (ownPermissionError) return res.status(ownPermissionError.status).json({ error: ownPermissionError.message })
       const user = await prisma.user.findUnique({ where: { email } })
       const completions = user ? await prisma.badgeCompletion.findMany({ where: { userId: user.id }, orderBy: { completedAt: 'desc' } }) : []
       return res.status(200).json(completions.map((completion) => ({
@@ -38,7 +45,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
     if (req.method === 'POST') {
       if (!isSameOriginRequest(req.headers.origin, req.headers.host)) return res.status(403).json({ error: 'Cross-origin request blocked' })
-      const { badgeName, category, progressStatus, reportUrl, reportName } = req.body || {}
+      const { badgeName, category, progressStatus, reportUrl, reportName, userId } = req.body || {}
+      const permission = typeof userId === 'string' ? 'badges.updateAll' : 'badges.updateOwn'
+      const denial = permissionError(role, permission)
+      if (denial) return res.status(denial.status).json({ error: denial.message })
       const normalizedBadgeName = typeof badgeName === 'string' ? badgeName.trim() : ''
       const normalizedCategory = typeof category === 'string' ? category.trim() : ''
       if (!normalizedBadgeName || normalizedBadgeName.length > 120 || !normalizedCategory || normalizedCategory.length > 80) {
@@ -51,7 +61,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       if (reportName !== undefined && (typeof reportName !== 'string' || reportName.length > 255)) {
         return res.status(400).json({ error: 'Evidence filename is invalid.' })
       }
-      const user = await prisma.user.findUnique({ where: { email } })
+      const user = typeof userId === 'string'
+        ? await prisma.user.findUnique({ where: { id: userId } })
+        : await prisma.user.findUnique({ where: { email } })
       if (!user) return res.status(404).json({ error: 'Account not found' })
       const existing = await prisma.badgeCompletion.findUnique({
         where: { userId_badgeName: { userId: user.id, badgeName: normalizedBadgeName } }

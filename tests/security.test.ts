@@ -1,11 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { canAssignRole, isSafeReportDataUrl, isSameOriginRequest, MAX_REPORT_FILE_SIZE_BYTES } from '../lib/security'
-
-const eventManagers = new Set(['SYSTEM_ADMIN', 'SECRETARY', 'RSL', 'OG'])
-const galleryManagers = new Set(['SYSTEM_ADMIN', 'SECRETARY', 'RSL'])
-const inventoryManagers = new Set(['SYSTEM_ADMIN', 'QUARTERMASTER', 'RSL'])
-const treasuryManagers = new Set(['SYSTEM_ADMIN', 'SECRETARY', 'TREASURER', 'RSL'])
+import { hasPermission } from '../lib/permissions'
 
 test('accepts supported report data URLs', () => {
   assert.equal(isSafeReportDataUrl('data:application/pdf;base64,JVBERi0xLjQ='), true)
@@ -26,11 +22,15 @@ test('allows reports up to 10 MB and rejects larger files', () => {
   assert.equal(isSafeReportDataUrl(oversizedReport), false)
 })
 
-test('only the system administrator and RSL can assign roles to approved members', () => {
-  assert.equal(canAssignRole('SYSTEM_ADMIN', 'SECRETARY', 'approved'), true)
+test('only admins assign supported roles to approved members', () => {
+  assert.equal(canAssignRole('SYSTEM_ADMIN', 'PATRON', 'approved'), true)
+  assert.equal(canAssignRole('ADMIN', 'SYSTEM_ADMIN', 'approved'), true)
   assert.equal(canAssignRole('SYSTEM_ADMIN', 'MEMBER', 'approved'), true)
-  assert.equal(canAssignRole('RSL', 'CREW_LEADER', 'approved'), true)
-  assert.equal(canAssignRole('SYSTEM_ADMIN', 'SYSTEM_ADMIN', 'approved'), false)
+  assert.equal(canAssignRole('SYSTEM_ADMIN', 'OG', 'approved'), true)
+  assert.equal(canAssignRole('RSL', 'PATRON', 'approved'), false)
+  assert.equal(canAssignRole('PATRON', 'TREASURER', 'approved'), false)
+  assert.equal(canAssignRole('TREASURER', 'RSL', 'approved'), false)
+  assert.equal(canAssignRole('SYSTEM_ADMIN', 'ADMIN', 'approved'), false)
   assert.equal(canAssignRole('SYSTEM_ADMIN', 'TREASURER', 'pending'), false)
   assert.equal(canAssignRole('SECRETARY', 'TREASURER', 'approved'), false)
   assert.equal(canAssignRole('RSL', 'SYSTEM_ADMIN', 'approved'), false)
@@ -43,10 +43,11 @@ test('same-origin validation accepts same host and rejects cross-origin requests
 })
 
 test('role responsibilities are explicitly covered', () => {
-  assert.equal(eventManagers.has('OG'), true)
-  assert.equal(galleryManagers.has('SECRETARY'), true)
-  assert.equal(inventoryManagers.has('QUARTERMASTER'), true)
-  assert.equal(treasuryManagers.has('TREASURER'), true)
-  assert.equal(eventManagers.has('MEMBER'), false)
-  assert.equal(inventoryManagers.has('MEMBER'), false)
+  assert.equal(hasPermission('ADMIN', 'events.manage'), false)
+  assert.equal(hasPermission('ADMIN', 'gallery.manage'), true)
+  assert.equal(hasPermission('ADMIN', 'inventory.manage'), true)
+  assert.equal(hasPermission('TREASURER', 'treasury.read'), true)
+  assert.equal(hasPermission('RSL', 'events.manage'), false)
+  assert.equal(hasPermission('PATRON', 'inventory.manage'), false)
+  assert.equal(hasPermission('MEMBER', 'events.manage'), false)
 })

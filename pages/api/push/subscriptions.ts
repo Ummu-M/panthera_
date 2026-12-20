@@ -4,6 +4,7 @@ import { authOptions } from '@/app/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { isSameOriginRequest } from '@/lib/security'
 import { isValidPushEndpoint } from '@/lib/push-notifications'
+import { permissionError } from '@/lib/permissions'
 
 type SubscriptionInput = {
   endpoint?: unknown
@@ -14,6 +15,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const session = await getServerSession(req, res, authOptions as any)
   const email = (session as any)?.user?.email
   if (!email) return res.status(401).json({ error: 'Sign in to manage push notifications.' })
+  const denial = permissionError((session as any)?.user?.role, 'push.manageOwn')
+  if (denial) return res.status(denial.status).json({ error: denial.message })
 
   const user = await prisma.user.findFirst({ where: { email: { equals: email, mode: 'insensitive' } } })
   if (!user) return res.status(404).json({ error: 'Member account not found.' })

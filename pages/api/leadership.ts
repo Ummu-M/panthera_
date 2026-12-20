@@ -4,15 +4,17 @@ import { authOptions } from '@/app/lib/auth'
 import {
   ASSIGNED_ROLE_BY_LEADERSHIP_KEY,
   DEFAULT_LEADERSHIP,
-  LEADERSHIP_EDITOR_ROLES,
   resolveLeadershipRoster
 } from '@/lib/leadership'
 import { prisma } from '@/lib/prisma'
 import { isSameOriginRequest } from '@/lib/security'
+import { permissionError } from '@/lib/permissions'
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   try {
     if (req.method === 'GET') {
+      const denial = permissionError(null, 'leadership.readPublic')
+      if (denial) return res.status(denial.status).json({ error: denial.message })
       res.setHeader('Cache-Control', 'no-store, max-age=0')
       const [stored, assigned] = await Promise.all([
         prisma.crewLeadership.findMany(),
@@ -39,10 +41,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
 
     const session = await getServerSession(req, res, authOptions)
-    if (!session) return res.status(401).json({ error: 'Unauthorized' })
-
-    const role = (session.user as any)?.role
-    if (!LEADERSHIP_EDITOR_ROLES.includes(role)) return res.status(403).json({ error: 'Only the JSL or Crew Leader can edit the crew roster' })
+    const role = (session as any)?.user?.role
+    const denial = permissionError(role, 'leadership.manage')
+    if (denial) return res.status(denial.status).json({ error: denial.message })
     if (!isSameOriginRequest(req.headers.origin, req.headers.host)) return res.status(403).json({ error: 'Cross-origin request blocked' })
 
     const { roleKey, name } = req.body || {}

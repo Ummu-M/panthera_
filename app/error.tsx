@@ -7,7 +7,7 @@ const C = theme
 
 export default function Error({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
   useEffect(() => {
-    // Log the error for debugging in dev and production.
+    document.title = 'Something went wrong · Panthera Rover Crew'
     console.error(error)
   }, [error])
 
@@ -18,9 +18,9 @@ export default function Error({ error, reset }: { error: Error & { digest?: stri
           <img src="/pantheralogo.png" alt="Panthera crest" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
         </div>
         <div style={{ textAlign: 'center', color: C.gold500, letterSpacing: '0.16em', textTransform: 'uppercase', fontWeight: 600, fontSize: 10.5 }}>Kenyatta University Panthera Rover Crew</div>
-        <h2 style={{ textAlign: 'center', color: C.text, margin: '10px 0 8px', fontSize: 24, fontFamily: 'var(--font-display)', fontWeight: 500 }}>Something went wrong</h2>
+        <h1 style={{ textAlign: 'center', color: C.text, margin: '10px 0 8px', fontSize: 24, fontFamily: 'var(--font-display)', fontWeight: 500 }}>Something went wrong</h1>
         <p style={{ textAlign: 'center', color: C.muted, lineHeight: 1.6, marginBottom: 22, fontSize: 13.5 }}>
-          The app hit an auth or session issue. Please refresh or retry to continue.
+          Please try again. Your crew page should be available in a moment.
         </p>
         <button
           onClick={() => reset()}

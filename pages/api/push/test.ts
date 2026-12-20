@@ -4,6 +4,7 @@ import { authOptions } from '@/app/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { isSameOriginRequest } from '@/lib/security'
 import { isValidPushEndpoint, PushConfigurationError, sendPushToSubscription } from '@/lib/push-notifications'
+import { permissionError } from '@/lib/permissions'
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'POST') {
@@ -14,6 +15,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const session = await getServerSession(req, res, authOptions as any)
   const email = (session as any)?.user?.email
   if (!email) return res.status(401).json({ error: 'Sign in to send a test notification.' })
+  const denial = permissionError((session as any)?.user?.role, 'push.sendTest')
+  if (denial) return res.status(denial.status).json({ error: denial.message })
   if (!isSameOriginRequest(req.headers.origin, req.headers.host)) return res.status(403).json({ error: 'Cross-origin request blocked.' })
 
   const endpoint = req.body?.endpoint

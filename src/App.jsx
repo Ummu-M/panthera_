@@ -940,11 +940,6 @@ function AdminScouts({ pending, setPending, approved, setApproved, rejected, set
             {["1st Year", "2nd Year", "3rd Year", "4th Year", "Postgraduate"].map((y) => <option key={y}>{y}</option>)}
           </select>
         </Field>
-        <Field label="Rank">
-          <select style={{ ...S.input, background: "#1A1F28" }} value={form.rank} onChange={set("rank")}>
-            {["Sungura", "Chipukizi", "Mwamba", "Jasiri"].map((r) => <option key={r}>{r}</option>)}
-          </select>
-        </Field>
         <div style={{ display: "flex", gap: 10, marginTop: 4 }}>
           <button style={{ ...S.btnOutline, flex: 1 }} onClick={() => setModal(false)}>Cancel</button>
           <button style={{ ...S.btnGold, flex: 1 }} onClick={addScout}>Add Scout</button>
